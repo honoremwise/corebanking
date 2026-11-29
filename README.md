@@ -1,4 +1,4 @@
-# Core banking
+# Nezal Corebanking
 
 Core banking for a commercial bank: double-entry general ledger, maker-checker approvals, staff with
 authenticator sign-in, audit log, business date. Customers and KYC, deposit accounts, tellers and loans follow in

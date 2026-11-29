@@ -10,7 +10,7 @@ const MESSAGES: Record<string, string> = {
   password_unchanged: 'Choose a password different from the one-time password.',
   passwords_differ: 'The two passwords are not the same.',
   forbidden: 'Your role does not allow this.',
-  offline: 'The core banking server cannot be reached.',
+  offline: 'Nezal Corebanking cannot be reached. Check your connection and try again.',
   conflict: 'This conflicts with something already recorded.',
   invalid: 'Some information is missing or not valid.',
   not_found: 'Not found.',

@@ -13,52 +13,69 @@ type Step = 'password' | 'change_password' | 'mfa_setup' | 'mfa';
   imports: [FormsModule],
   template: `
     <div class="signin">
-      <div class="card">
-        <div class="mark">
-          <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#0E3B3C"/><path d="M8 11h16M8 16h16M8 21h16" stroke="#C9A24A" stroke-width="2.4" stroke-linecap="round"/></svg>
-          Core banking
-        </div>
-        @if (error()) { <p class="alert error" role="alert">{{ error() }}</p> }
+      <div class="middle">
+        <div class="card">
+          <div class="mark"><span class="logo"><svg width="34" height="34" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#1B2438"/><path d="M10 23V9h2.6l6.8 9.4V9H22v14h-2.6l-6.8-9.4V23z" fill="#2ED3A0"/></svg> Nezal <small>Corebanking</small></span></div>
 
-        @switch (step()) {
-          @case ('password') {
-            <h1>Sign in</h1>
-            <p class="muted small">Staff only. Every sign-in is recorded.</p>
-            <form (ngSubmit)="login()">
-              <label>Username<input name="username" [(ngModel)]="username" autocomplete="username" required autofocus></label>
-              <label>Password<input name="password" type="password" [(ngModel)]="password" autocomplete="current-password" required></label>
-              <button class="btn" type="submit" [disabled]="busy() || !username || !password">Continue</button>
-            </form>
+          @switch (step()) {
+            @case ('password') {
+              <h1>Welcome back</h1>
+              <p class="lead">Sign in to Nezal Corebanking.</p>
+              @if (error()) { <p class="alert error" role="alert">{{ error() }}</p> }
+              <form (ngSubmit)="login()">
+                <label>Username
+                  <div class="field"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg><input name="username" [(ngModel)]="username" autocomplete="username" placeholder="firstname.lastname" required autofocus></div>
+                </label>
+                <label>Password
+                  <div class="field"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><input class="has-toggle" name="password" [type]="show() ? 'text' : 'password'" [(ngModel)]="password" autocomplete="current-password" required>
+                  <button class="toggle" type="button" (click)="show.set(!show())" [attr.aria-label]="show() ? 'Hide password' : 'Show password'" [attr.aria-pressed]="show()">@if (show()) { <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6A17 17 0 0 0 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg> } @else { <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg> }</button></div>
+                </label>
+                <button class="btn" type="submit" [disabled]="busy() || !username || !password">Continue</button>
+              </form>
+              <p class="note">Bank staff only. Every sign-in is recorded.<br>Forgot your password? <b>Ask an administrator.</b></p>
+            }
+            @case ('change_password') {
+              <h1>Choose your password</h1>
+              <p class="lead">Replace the one-time password you were given. At least 12 characters; a short sentence works well.</p>
+              @if (error()) { <p class="alert error" role="alert">{{ error() }}</p> }
+              <form (ngSubmit)="changePassword()">
+                <label>New password
+                  <div class="field"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><input class="has-toggle" name="new" [type]="show() ? 'text' : 'password'" [(ngModel)]="newPassword" autocomplete="new-password" required minlength="12">
+                  <button class="toggle" type="button" (click)="show.set(!show())" [attr.aria-label]="show() ? 'Hide password' : 'Show password'" [attr.aria-pressed]="show()">@if (show()) { <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6A17 17 0 0 0 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg> } @else { <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg> }</button></div>
+                </label>
+                <label>Type it again
+                  <div class="field"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><input name="again" [type]="show() ? 'text' : 'password'" [(ngModel)]="again" autocomplete="new-password" required></div>
+                </label>
+                <button class="btn" type="submit" [disabled]="busy() || newPassword.length < 12">Save password</button>
+              </form>
+            }
+            @case ('mfa_setup') {
+              <h1>Set up your authenticator</h1>
+              <p class="lead">Scan this code with an authenticator app on your phone (Google Authenticator, Microsoft Authenticator, Authy…), then type the six-digit code it shows.</p>
+              @if (error()) { <p class="alert error" role="alert">{{ error() }}</p> }
+              @if (qr()) { <img class="qr" [src]="qr()" alt="QR code to scan with your authenticator app"> }
+              @if (secret()) { <p class="small muted" style="text-align:center">Or type this key in the app:</p><p class="secret ref">{{ secret() }}</p> }
+              <form (ngSubmit)="verify()">
+                <label>Six-digit code<input class="code" name="code" [(ngModel)]="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label>
+                <button class="btn" type="submit" [disabled]="busy() || code.length !== 6">Confirm</button>
+              </form>
+            }
+            @case ('mfa') {
+              <h1>Check your phone</h1>
+              <p class="lead">Type the six-digit code your authenticator app shows for this bank.</p>
+              @if (error()) { <p class="alert error" role="alert">{{ error() }}</p> }
+              <form (ngSubmit)="verify()">
+                <label>Six-digit code
+                  <div class="field"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="3" width="12" height="18" rx="2"/><path d="M11 17h2"/></svg><input class="code" name="code" [(ngModel)]="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required autofocus></div>
+                </label>
+                <button class="btn" type="submit" [disabled]="busy() || code.length !== 6">Sign in</button>
+              </form>
+            }
           }
-          @case ('change_password') {
-            <h1>Choose your password</h1>
-            <p class="muted small">Replace the one-time password you were given. At least 12 characters; a short sentence works well.</p>
-            <form (ngSubmit)="changePassword()">
-              <label>New password<input name="new" type="password" [(ngModel)]="newPassword" autocomplete="new-password" required minlength="12"></label>
-              <label>Again<input name="again" type="password" [(ngModel)]="again" autocomplete="new-password" required></label>
-              <button class="btn" type="submit" [disabled]="busy() || newPassword.length < 12">Save password</button>
-            </form>
-          }
-          @case ('mfa_setup') {
-            <h1>Set up your authenticator</h1>
-            <p class="muted small">Scan this code with an authenticator app on your phone (Google Authenticator, Microsoft Authenticator, Authy…), then type the six-digit code it shows.</p>
-            @if (qr()) { <img class="qr" [src]="qr()" alt="QR code to scan with your authenticator app"> }
-            @if (secret()) { <p class="small muted">Or type this key in the app:</p><p class="secret ref">{{ secret() }}</p> }
-            <form (ngSubmit)="verify()">
-              <label>Six-digit code<input class="code" name="code" [(ngModel)]="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label>
-              <button class="btn" type="submit" [disabled]="busy() || code.length !== 6">Confirm</button>
-            </form>
-          }
-          @case ('mfa') {
-            <h1>Authenticator code</h1>
-            <p class="muted small">Type the six-digit code your authenticator app shows for this bank.</p>
-            <form (ngSubmit)="verify()">
-              <label>Six-digit code<input class="code" name="code" [(ngModel)]="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required autofocus></label>
-              <button class="btn" type="submit" [disabled]="busy() || code.length !== 6">Sign in</button>
-            </form>
-          }
-        }
+        </div>
+        <p class="under">Nezal Corebanking · double-entry ledger, maker-checker approvals, full audit trail</p>
       </div>
+      <footer>© {{ year }} Nezal</footer>
     </div>
   `,
 })
@@ -70,6 +87,8 @@ export class SignInPage implements OnInit {
   readonly busy = signal(false);
   readonly qr = signal<string | null>(null);
   readonly secret = signal<string | null>(null);
+  readonly show = signal(false);
+  readonly year = new Date().getFullYear();
   username = '';
   password = '';
   newPassword = '';
@@ -100,7 +119,7 @@ export class SignInPage implements OnInit {
     this.busy.set(true);
     this.error.set(null);
     call.subscribe({
-      next: (s) => { this.busy.set(false); after(); this.go(s); },
+      next: (s) => { this.busy.set(false); this.show.set(false); after(); this.go(s); },
       error: (e) => {
         this.busy.set(false);
         const p = problem(e);

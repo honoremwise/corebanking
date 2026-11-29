@@ -14,7 +14,10 @@ import { ROLE_NAMES } from './core/text';
     } @else if (session.me(); as me) {
       <div class="shell">
         <nav class="side" aria-label="Main">
-          <div class="bank">{{ me.bank_name }}<small>{{ me.branch ? me.branch.name : 'All branches' }}</small></div>
+          <div class="brand">
+            <a class="logo" routerLink="/" aria-label="Nezal Corebanking, home"><svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#1B2438"/><path d="M10 23V9h2.6l6.8 9.4V9H22v14h-2.6l-6.8-9.4V23z" fill="#2ED3A0"/></svg> Nezal <small>Corebanking</small></a>
+            <div class="bank">{{ me.bank_name }}<small>{{ me.branch ? me.branch.name : 'All branches' }}</small></div>
+          </div>
           <a routerLink="/" routerLinkActive="on" [routerLinkActiveOptions]="{ exact: true }">Home</a>
           <a routerLink="/approvals" routerLinkActive="on">Approvals @if (pending()) { <span class="count">{{ pending() }}</span> }</a>
           @if (session.has('FINANCE', 'AUDITOR')) {

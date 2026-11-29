@@ -10,7 +10,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 import rw.corebanking.cli.Commands;
 
 /**
- * Core banking for a commercial bank. One installation serves one bank.
+ * Nezal Corebanking, for a commercial bank. One installation serves one bank.
  *
  * <p>Started with no arguments it serves the API. With a command it runs that command and stops:
  * {@code migrate} (brings the database up to date, signed in as the owner of the tables), {@code create-admin}
