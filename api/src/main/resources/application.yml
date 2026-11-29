@@ -2,12 +2,20 @@
 spring:
   application:
     name: corebanking
+  # The application's own login: it can read and add rows, never change the journal or the audit log.
   datasource:
     url: jdbc:postgresql://${CORE_DB_HOST:localhost}:${CORE_DB_PORT:5432}/${CORE_DB_NAME:corebanking}
-    username: ${CORE_DB_USER:corebanking}
+    username: ${CORE_DB_USER:corebanking_app}
     password: ${CORE_DB_PASSWORD}
+  # Migrations run as the owner of the tables, only through the "migrate" command (or in tests): the server
+  # itself never holds the owner's password.
   flyway:
+    enabled: false
     locations: classpath:db/migration
+    user: ${CORE_DB_OWNER:corebanking}
+    password: ${CORE_DB_OWNER_PASSWORD:}
+    placeholders:
+      app_role: ${CORE_DB_USER:corebanking_app}
   jackson:
     property-naming-strategy: SNAKE_CASE
     default-property-inclusion: always
@@ -50,6 +58,11 @@ corebanking:
   time-zone: ${CORE_TIME_ZONE:Africa/Kigali}
   base-currency: ${CORE_BASE_CURRENCY:RWF}
   secure-cookies: ${CORE_SECURE_COOKIES:true}
+  # Only for development: let the server start while signed in to the database as the owner of the tables.
+  allow-owner-login: ${CORE_ALLOW_OWNER_LOGIN:false}
+  posting:
+    # How far before the business date a value date may go (back-valued entries).
+    max-back-value-days: ${CORE_MAX_BACK_VALUE_DAYS:30}
   login:
     max-failures: 5
     lock-minutes: 15

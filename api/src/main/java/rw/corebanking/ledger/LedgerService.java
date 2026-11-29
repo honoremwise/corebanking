@@ -22,6 +22,7 @@ import rw.corebanking.audit.AuditService;
 import rw.corebanking.calendar.BusinessDateService;
 import rw.corebanking.common.ApiException;
 import rw.corebanking.common.Money;
+import rw.corebanking.config.CoreProperties;
 import rw.corebanking.gl.GlAccount;
 import rw.corebanking.gl.GlAccounts;
 
@@ -38,12 +39,15 @@ public class LedgerService {
     private final GlAccounts accounts;
     private final BusinessDateService days;
     private final AuditService audit;
+    private final int maxBackValueDays;
 
-    public LedgerService(NamedParameterJdbcTemplate jdbc, GlAccounts accounts, BusinessDateService days, AuditService audit) {
+    public LedgerService(NamedParameterJdbcTemplate jdbc, GlAccounts accounts, BusinessDateService days, AuditService audit,
+                         CoreProperties props) {
         this.jdbc = jdbc;
         this.accounts = accounts;
         this.days = days;
         this.audit = audit;
+        this.maxBackValueDays = props.posting().maxBackValueDays();
     }
 
     public record Line(UUID glAccountId, BigDecimal debit, BigDecimal credit, String narrative) {}
@@ -61,16 +65,14 @@ public class LedgerService {
     /** Checks a posting without booking it (a maker's request is checked when made, and again when approved). */
     public void check(Posting p) {
         validate(p, false);
+        valueDate(p, days.current().date());
     }
 
     @Transactional
     public Entry post(Posting p) {
         LocalDate businessDate = days.openForPosting();
         Map<UUID, GlAccount> used = validate(p, true);
-        LocalDate valueDate = p.valueDate() == null ? businessDate : p.valueDate();
-        if (valueDate.isAfter(businessDate)) {
-            throw ApiException.invalid("value_date_in_future", "value_date");
-        }
+        LocalDate valueDate = valueDate(p, businessDate);
         Long seq = jdbc.queryForObject("SELECT nextval('journal_ref_seq')", Map.of(), Long.class);
         String ref = "JE" + businessDate.format(REF_DATE) + "-" + String.format("%06d", seq);
         Long id = jdbc.queryForObject("""
@@ -149,6 +151,21 @@ public class LedgerService {
                 rs.getBigDecimal("debit"), rs.getBigDecimal("credit"), rs.getString("narrative")));
         return Optional.of(new Entry(e.id(), e.ref(), e.businessDate(), e.valueDate(), e.postedAt(), e.narrative(), e.source(),
                 e.branchId(), e.maker(), e.checker(), e.reversalOf(), e.reversedBy(), lines));
+    }
+
+    /**
+     * The value date (the business date when none is given): never after the business date, and back-valued at most
+     * {@code corebanking.posting.max-back-value-days} before it. A reversal keeps to the same rule: it is booked today.
+     */
+    private LocalDate valueDate(Posting p, LocalDate businessDate) {
+        LocalDate valueDate = p.valueDate() == null ? businessDate : p.valueDate();
+        if (valueDate.isAfter(businessDate)) {
+            throw ApiException.invalid("value_date_in_future", "value_date");
+        }
+        if (valueDate.isBefore(businessDate.minusDays(maxBackValueDays))) {
+            throw ApiException.invalid("value_date_too_old", "value_date");
+        }
+        return valueDate;
     }
 
     private Map<String, UUID> idsByCode(Entry e) {

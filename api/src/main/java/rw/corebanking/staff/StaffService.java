@@ -43,6 +43,7 @@ public class StaffService {
             throw ApiException.invalid("invalid_username", "username");
         }
         PasswordPolicy.check(password, name, "one_time_password");
+        checkRoles(roles);
         checkBranch(branchId);
         UUID id = UUID.randomUUID();
         try {
@@ -67,6 +68,7 @@ public class StaffService {
         if (rolesChanged && by.id().equals(id)) {
             throw ApiException.conflict("own_roles");  // another administrator changes an administrator's access
         }
+        checkRoles(wanted);
         checkBranch(branchId);
         staff.update(id, "full_name = :name, email = :email, branch_id = :branch"
                         + (rolesChanged ? ", session_version = session_version + 1" : ""),
@@ -125,6 +127,18 @@ public class StaffService {
                 + "session_version = session_version + 1", new MapSqlParameterSource().addValue("hash", encoder.encode(oneTimePassword)));
         audit.record("staff.password_reset", "staff", id, Map.of("username", s.username()));
         return staff.byId(id).orElseThrow();
+    }
+
+    /**
+     * Separation of duties: whoever manages access (ADMIN) or checks everyone's work (AUDITOR) holds no other role, so
+     * an administrator never also moves money and an auditor never audits their own work.
+     */
+    static void checkRoles(Set<Role> roles) {
+        for (Role alone : EnumSet.of(Role.ADMIN, Role.AUDITOR)) {
+            if (roles.contains(alone) && roles.size() > 1) {
+                throw ApiException.invalid("role_conflict", "roles");
+            }
+        }
     }
 
     private void checkBranch(UUID branchId) {

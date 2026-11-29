@@ -5,4 +5,5 @@ corebanking:
   bank-name: "Test Bank"
 spring:
   flyway:
+    enabled: true
     clean-disabled: false

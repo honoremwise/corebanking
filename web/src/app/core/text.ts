@@ -32,6 +32,8 @@ const MESSAGES: Record<string, string> = {
   invalid_amount: 'Amounts are positive, with at most two decimals.',
   not_balanced: 'Debits and credits must be equal.',
   value_date_in_future: 'The value date cannot be after the business date.',
+  value_date_too_old: 'The value date is too far before the business date.',
+  role_conflict: 'Administrators and internal auditors hold no other role.',
   already_reversed: 'This entry was already reversed.',
   is_a_reversal: 'A reversal is not reversed: post a new entry instead.',
   end_of_day_running: 'End of day is running: try again in a moment.',
@@ -51,10 +53,10 @@ export const ROLE_NAMES: Record<string, string> = {
 };
 
 export const ROLE_DUTIES: Record<string, string> = {
-  ADMIN: 'Staff, roles and branches. Cannot move money.',
+  ADMIN: 'Staff, roles and branches. Cannot move money; holds no other role.',
   FINANCE: 'Chart of accounts, manual journals and their approval, reports.',
   OPERATIONS: 'Closes the business day.',
-  AUDITOR: 'Reads everything, including the audit log. Changes nothing.',
+  AUDITOR: 'Reads everything, including the audit log. Changes nothing; holds no other role.',
   COMPLIANCE: 'Customers, KYC and AML (next phase).',
   TELLER: 'Cash in and out (later phase).', HEAD_TELLER: 'Vault and tills (later phase).',
   BRANCH_MANAGER: 'Branch approvals (later phase).', CREDIT_OFFICER: 'Loan applications (later phase).', CREDIT_MANAGER: 'Loan approvals (later phase).',

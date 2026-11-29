@@ -13,17 +13,21 @@ import rw.corebanking.cli.Commands;
  * Core banking for a commercial bank. One installation serves one bank.
  *
  * <p>Started with no arguments it serves the API. With a command it runs that command and stops:
- * {@code create-admin} (the first administrator: there are no default accounts) or {@code seed-demo}
- * (made-up branches, staff and opening balances for a demonstration).
+ * {@code migrate} (brings the database up to date, signed in as the owner of the tables), {@code create-admin}
+ * (the first administrator: there are no default accounts) or {@code seed-demo} (made-up branches, staff and
+ * opening balances for a demonstration).
  */
 @SpringBootApplication(exclude = UserDetailsServiceAutoConfiguration.class)
 @ConfigurationPropertiesScan
 public class CoreBankingApplication {
 
-    private static final Set<String> COMMANDS = Set.of("create-admin", "seed-demo");
+    private static final Set<String> COMMANDS = Set.of("migrate", "create-admin", "seed-demo");
 
     public static void main(String[] args) {
         if (args.length > 0 && COMMANDS.contains(args[0])) {
+            if ("migrate".equals(args[0])) {
+                System.setProperty("spring.flyway.enabled", "true");  // above application.yml, which keeps it off
+            }
             ConfigurableApplicationContext context = new SpringApplicationBuilder(CoreBankingApplication.class)
                     .web(WebApplicationType.NONE)
                     .run(args);

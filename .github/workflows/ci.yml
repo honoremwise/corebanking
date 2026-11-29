@@ -23,12 +23,17 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U corebanking" --health-interval 5s --health-timeout 5s --health-retries 20
     env:
-      CORE_DB_PASSWORD: ci-only-password
+      CORE_DB_OWNER_PASSWORD: ci-only-password
+      CORE_DB_PASSWORD: ci-only-app-password
     defaults:
       run:
         working-directory: api
     steps:
       - uses: actions/checkout@v4
+      - name: Create the application's database login
+        env:
+          PGPASSWORD: ci-only-password
+        run: psql -h localhost -U corebanking -d corebanking -c "CREATE ROLE corebanking_app LOGIN PASSWORD 'ci-only-app-password'"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

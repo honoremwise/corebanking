@@ -28,6 +28,7 @@ import rw.corebanking.staff.StaffService;
  * Commands run from the server, never over the network.
  *
  * <pre>
+ * migrate                                                       brings the database up to date (needs CORE_DB_OWNER_PASSWORD)
  * create-admin --username=jdoe --name="Jane Doe" [--email=...]   asks for the password (typed twice)
  * seed-demo                                                     asks for one password for the demo staff
  * </pre>
@@ -55,6 +56,10 @@ public class Commands {
         Map<String, String> options = options(args);
         try {
             return switch (args[0]) {
+                case "migrate" -> {
+                    System.out.println("Database up to date.");  // Flyway ran while the command started
+                    yield 0;
+                }
                 case "create-admin" -> createAdmin(options);
                 case "seed-demo" -> seedDemo();
                 default -> 2;

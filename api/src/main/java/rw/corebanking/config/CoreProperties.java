@@ -10,7 +10,11 @@ public record CoreProperties(
         String timeZone,
         String baseCurrency,
         boolean secureCookies,
+        boolean allowOwnerLogin,
+        Posting posting,
         Login login) {
 
     public record Login(int maxFailures, int lockMinutes, int pendingMinutes) {}
+
+    public record Posting(int maxBackValueDays) {}
 }

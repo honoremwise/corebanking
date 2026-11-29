@@ -8,22 +8,38 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_DB: corebanking
-      POSTGRES_USER: corebanking
-      POSTGRES_PASSWORD: ${CORE_DB_PASSWORD:?Set CORE_DB_PASSWORD in .env}
+      POSTGRES_USER: corebanking                  # owns the tables; used only by the migrate service
+      POSTGRES_PASSWORD: ${CORE_DB_OWNER_PASSWORD:?Set CORE_DB_OWNER_PASSWORD in .env}
+      CORE_DB_PASSWORD: ${CORE_DB_PASSWORD:?Set CORE_DB_PASSWORD in .env}   # read by db/init when first created
     volumes:
       - db-data:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U corebanking -d corebanking"]
       interval: 5s
       timeout: 5s
       retries: 20
 
+  # Brings the database up to date as the owner of the tables, then stops. The api never holds that password.
+  migrate:
+    build: ./api
+    command: ["migrate"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      CORE_DB_HOST: db
+      CORE_DB_OWNER_PASSWORD: ${CORE_DB_OWNER_PASSWORD:?Set CORE_DB_OWNER_PASSWORD in .env}
+      CORE_DB_PASSWORD: ${CORE_DB_PASSWORD:?Set CORE_DB_PASSWORD in .env}
+      CORE_SECRET_KEY: ${CORE_SECRET_KEY:?Set CORE_SECRET_KEY in .env}
+
   api:
     build: ./api
     restart: unless-stopped
     depends_on:
-      db:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     environment:
       CORE_DB_HOST: db
       CORE_DB_PASSWORD: ${CORE_DB_PASSWORD:?Set CORE_DB_PASSWORD in .env}

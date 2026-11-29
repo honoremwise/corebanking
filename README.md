@@ -16,15 +16,20 @@ not been reviewed or approved by the National Bank of Rwanda (BNR).
 - **Law Nº 058/2021 on personal data**: customer data stays in Rwanda (the database lives with the bank).
 - **Double entry, never edited**: every movement of money is a balanced journal entry. The database refuses to
   change or delete journal and audit rows, and refuses an entry that does not balance; mistakes are reversed.
+  The server signs in to the database as its own role (`corebanking_app`), which can only read and add those
+  rows; migrations run separately as the owner of the tables. The server refuses to start with a login that could
+  change history. Value dates go back at most 30 days (`CORE_MAX_BACK_VALUE_DAYS`).
+- **Separation of duties**: administrators and internal auditors hold no other role.
 - **Maker-checker**: manual journals and reversals are posted only when a second finance officer approves them.
 
 ## Run it
 
 Needs Docker. From this folder:
 
-1. `cp .env.example .env`, then fill in `.env`: run `openssl rand -base64 32` twice, once for `CORE_DB_PASSWORD` and
-   once for `CORE_SECRET_KEY`. Set `CORE_SECURE_COOKIES=false` while you use `http://localhost`.
-2. `docker compose up -d --build`
+1. `cp .env.example .env`, then fill in `.env`: run `openssl rand -base64 32` three times, for
+   `CORE_DB_OWNER_PASSWORD`, `CORE_DB_PASSWORD` and `CORE_SECRET_KEY`. Set `CORE_SECURE_COOKIES=false` while you use
+   `http://localhost`.
+2. `docker compose up -d --build` (the `migrate` service updates the database, then the server starts)
 3. Create the first administrator (there are no default accounts; you type the password):
    `docker compose exec api java -jar /app/app.jar create-admin --username=jdoe --name="Jane Doe"`
 4. Optional demo data (branches, staff, opening balances; you type one password for the demo staff):
@@ -34,6 +39,12 @@ Needs Docker. From this folder:
 
 Demo staff (after step 4): `finance.maker` and `finance.checker` (one requests a journal, the other approves it),
 `operations` (closes the business day), `auditor` (reads everything).
+
+Upgrading an installation made before the application role existed: its database was created without
+`corebanking_app`. Add `CORE_DB_OWNER_PASSWORD` to `.env` (the old `CORE_DB_PASSWORD` value, which was the owner's) and a
+new `CORE_DB_PASSWORD`, create the login once with
+`docker compose exec db psql -U corebanking -c "CREATE ROLE corebanking_app LOGIN PASSWORD '<new CORE_DB_PASSWORD>'"`,
+then `docker compose up -d --build`.
 
 ## Layout
 
