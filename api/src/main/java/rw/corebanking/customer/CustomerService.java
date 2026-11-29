@@ -16,7 +16,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
-import org.postgresql.util.PGobject;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -329,8 +328,8 @@ public class CustomerService {
         Map<String, Object> out = new LinkedHashMap<>();
         for (int c = 1; c <= meta.getColumnCount(); c++) {
             Object v = rs.getObject(c);
-            if (v instanceof PGobject pg) {
-                v = read(pg.getValue());
+            if ("jsonb".equals(meta.getColumnTypeName(c)) || "json".equals(meta.getColumnTypeName(c))) {
+                v = read(rs.getString(c));
             } else if (v instanceof Timestamp t) {
                 v = t.toInstant().atOffset(ZoneOffset.UTC);
             } else if (v instanceof java.sql.Date d) {
