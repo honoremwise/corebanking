@@ -49,8 +49,11 @@ No phone with you: after the password, "Send a code to my email instead" emails 
 three tries) that replaces the authenticator code. It is refused for 24 hours after a password reset by email, so
 the mailbox alone never gets anyone in. `CORE_EMAIL_CODES=false` turns codes by email off (authenticator only).
 
-Demo staff (after step 4): `finance.maker` and `finance.checker` (one requests a journal, the other approves it),
-`operations` (closes the business day), `auditor` (reads everything).
+Demo staff (after step 4), one password for all: `finance.maker` and `finance.checker` (journals, products, charges;
+one asks, the other approves), `operations` (close of business, calendar), `auditor` (reads everything),
+`customer.service` and `compliance` (customers, accounts), `branch.manager` (approves accounts, large transfers,
+closures, reversals, vault cash), `head.teller` and `teller` (vault, tills, cash). Demo data: customers, Rwanda's
+holidays, three products with their charges, and funded accounts.
 
 Upgrading an installation made before the application role existed: its database was created without
 `corebanking_app`. Add `CORE_DB_OWNER_PASSWORD` to `.env` (the old `CORE_DB_PASSWORD` value, which was the owner's) and a
