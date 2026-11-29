@@ -49,6 +49,30 @@ public class SecretBox {
         }
     }
 
+    /** Files and other bytes: the same AES-256-GCM, a fresh 12-byte IV in front. */
+    public byte[] sealBytes(byte[] plain) {
+        try {
+            byte[] iv = new byte[IV_BYTES];
+            RANDOM.nextBytes(iv);
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, iv));
+            byte[] sealed = cipher.doFinal(plain);
+            return ByteBuffer.allocate(iv.length + sealed.length).put(iv).put(sealed).array();
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    public byte[] openBytes(byte[] all) {
+        try {
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, all, 0, IV_BYTES));
+            return cipher.doFinal(all, IV_BYTES, all.length - IV_BYTES);
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("A stored file could not be opened: was CORE_SECRET_KEY changed?", e);
+        }
+    }
+
     public String open(String sealedText) {
         try {
             byte[] all = Base64.getDecoder().decode(sealedText);

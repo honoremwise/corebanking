@@ -24,6 +24,12 @@ const COUNTRIES: [string, string][] = [
   ['CA', 'Canada'], ['AE', 'United Arab Emirates'],
 ];
 
+const DOCUMENT_KINDS: Record<string, string> = {
+  NATIONAL_ID: 'National ID', PASSPORT: 'Passport', REFUGEE_ID: 'Refugee ID', OWNER_ID: "An owner's ID",
+  CERTIFICATE_OF_INCORPORATION: 'Certificate of incorporation', TAX_CERTIFICATE: 'Tax certificate', PROOF_OF_ADDRESS: 'Proof of address',
+  OTHER: 'Other',
+};
+
 const STATUS_NAMES: Record<string, string> = { PENDING: 'Waiting for compliance', ACTIVE: 'Active', REJECTED: 'Rejected', CLOSED: 'Closed' };
 const ID_TYPES: Record<string, string> = { NATIONAL_ID: 'National ID', PASSPORT: 'Passport', REFUGEE_ID: 'Refugee ID' };
 
@@ -357,7 +363,7 @@ export class NewCustomerPage implements OnInit {
 
 @Component({
   selector: 'cb-customer',
-  imports: [RouterLink, TitleCasePipe],
+  imports: [FormsModule, RouterLink, TitleCasePipe],
   template: `
     @if (error()) { <p class="alert error">{{ error() }}</p> }
     @if (customer(); as c) {
@@ -425,6 +431,32 @@ export class NewCustomerPage implements OnInit {
           <p class="muted small" style="margin:10px 0 0">Every look at this record is kept in the audit log.</p>
         </section>
       </div>
+      <h2 style="margin-top:8px">Documents</h2>
+      <div class="table-wrap" style="margin-bottom:12px">
+        <table>
+          <thead><tr><th>Document</th><th>File</th><th class="num">Size</th><th>Added by</th><th></th></tr></thead>
+          <tbody>
+            @for (d of c.documents; track d.id) {
+              <tr><td>{{ kindName(d.kind) }}@if (d.description) { <br><span class="muted small">{{ d.description }}</span> }</td>
+                <td class="small">{{ d.file_name }}</td><td class="num small">{{ size(d.size_bytes) }}</td>
+                <td class="small">{{ d.uploaded_by }}<br><span class="muted">{{ when(d.uploaded_at) }}</span></td>
+                <td class="num"><a class="btn ghost small" [href]="'/api/customers/' + c.id + '/documents/' + d.id" target="_blank" rel="noopener">{{ d.content_type === 'application/pdf' ? 'Download' : 'View' }}</a></td></tr>
+            } @empty { <tr><td colspan="5" class="empty">No documents yet.</td></tr> }
+          </tbody>
+        </table>
+      </div>
+      @if (canChange() && (c.status === 'ACTIVE' || c.status === 'PENDING')) {
+        <section class="sheet">
+          <form class="grid" (ngSubmit)="upload(c)">
+            <label>Document<select name="dkind" [(ngModel)]="docKind">@for (k of documentKinds; track k[0]) { <option [value]="k[0]">{{ k[1] }}</option> }</select></label>
+            <label>Note<input name="ddesc" [(ngModel)]="docNote" maxlength="200" placeholder="e.g. front and back"></label>
+            <label>File (PDF, JPEG or PNG, up to 5 MB)<input #picker type="file" name="dfile" accept="application/pdf,image/jpeg,image/png" (change)="pick(picker.files)"></label>
+            <div class="row" style="align-self:end"><button class="btn" type="submit" [disabled]="busy() || !docFile">Add the document</button></div>
+          </form>
+          @if (docError()) { <p class="alert error" style="margin:12px 0 0">{{ docError() }}</p> }
+          <p class="muted small" style="margin:10px 0 0">Stored encrypted. Documents are never changed or removed: add a better scan alongside.</p>
+        </section>
+      }
       @if (c.type === 'COMPANY') {
         <h2 style="margin-top:8px">Beneficial owners</h2>
         <div class="table-wrap">
@@ -452,6 +484,40 @@ export class CustomerPage implements OnInit {
   readonly canApprove = computed(() => this.session.has('COMPLIANCE'));
   readonly canChange = computed(() => this.session.has('CUSTOMER_SERVICE', 'BRANCH_MANAGER', 'COMPLIANCE'));
   readonly risk = riskClass;
+
+  readonly documentKinds = Object.entries(DOCUMENT_KINDS);
+  readonly busy = signal(false);
+  readonly docError = signal<string | null>(null);
+  docKind = 'NATIONAL_ID';
+  docNote = '';
+  docFile: File | null = null;
+
+  kindName(k: string): string {
+    return DOCUMENT_KINDS[k] ?? k;
+  }
+
+  size(bytes: number): string {
+    return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  }
+
+  pick(files: FileList | null): void {
+    this.docFile = files && files.length ? files[0] : null;
+    this.docError.set(this.docFile && this.docFile.size > 5 * 1024 * 1024 ? message('file_too_large') : null);
+  }
+
+  upload(c: Customer): void {
+    if (!this.docFile) return;
+    this.busy.set(true);
+    this.docError.set(null);
+    this.api.addDocument(c.id, this.docKind, this.docNote, this.docFile).subscribe({
+      next: () => { this.busy.set(false); this.docNote = ''; this.docFile = null; this.reload(); },
+      error: (e) => { this.busy.set(false); this.docError.set(message(problem(e).code)); },
+    });
+  }
+
+  reload(): void {
+    this.api.customer(this.id()).subscribe({ next: (c) => this.customer.set(c), error: (e) => this.error.set(message(problem(e).code)) });
+  }
 
   field(ch: FieldChange): string {
     return FIELD_NAMES[ch.field] ?? ch.field;

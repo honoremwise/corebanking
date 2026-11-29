@@ -69,7 +69,12 @@ export type Customer = Record<string, unknown> & {
   beneficial_owners: (OwnerInput & { ownership_percent: string })[];
   approval: { id: string; status: string; checker_name: string | null; decided_at: string | null; reason: string | null } | null;
   pending_change: { id: string; maker_name: string; created_at: string; reason: string; changes: FieldChange[] } | null;
+  documents: CustomerDocument[];
 };
+export interface CustomerDocument {
+  id: string; kind: string; description: string | null; file_name: string; content_type: string; size_bytes: number;
+  sha256: string; uploaded_by: string; uploaded_at: string;
+}
 export interface FieldChange { field: string; before: string | null; after: string | null }
 export interface AuditLine { id: number; at: string; username: string | null; action: string; entity: string | null; entity_id: string | null; details: Record<string, unknown>; ip: string | null }
 
@@ -153,6 +158,13 @@ export class Api {
   customer(id: string): Observable<Customer> { return this.http.get<Customer>(`/api/customers/${id}`); }
   changeCustomer(id: string, reason: string, customer: CustomerInput): Observable<{ approval_id: string }> {
     return this.http.post<{ approval_id: string }>(`/api/customers/${id}/changes`, { reason, customer });
+  }
+  addDocument(id: string, kind: string, description: string, file: File): Observable<CustomerDocument> {
+    const form = new FormData();
+    form.append('kind', kind);
+    if (description.trim()) form.append('description', description.trim());
+    form.append('file', file, file.name);
+    return this.http.post<CustomerDocument>(`/api/customers/${id}/documents`, form);
   }
   openCustomer(c: CustomerInput): Observable<{ id: string; number: string; status: string; risk_rating: Risk; approval_id: string }> {
     return this.http.post<{ id: string; number: string; status: string; risk_rating: Risk; approval_id: string }>('/api/customers', c);

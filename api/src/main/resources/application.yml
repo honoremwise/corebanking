@@ -24,6 +24,10 @@ spring:
   mvc:
     problemdetails:
       enabled: false
+  servlet:
+    multipart:
+      max-file-size: 5MB      # KYC documents
+      max-request-size: 6MB
   main:
     banner-mode: off
   # Email is sent only when SPRING_MAIL_HOST is set (Mailpit in the demo; the bank's mail server in production,

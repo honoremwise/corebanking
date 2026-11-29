@@ -26,9 +26,11 @@ public class CustomerController {
     private static final int PAGE = 50;
 
     private final CustomerService customers;
+    private final CustomerDocuments documents;
 
-    public CustomerController(CustomerService customers) {
+    public CustomerController(CustomerService customers, CustomerDocuments documents) {
         this.customers = customers;
+        this.documents = documents;
     }
 
     @GetMapping
@@ -45,7 +47,40 @@ public class CustomerController {
     @GetMapping("/{id}")
     @PreAuthorize(READERS)
     public Map<String, Object> get(@PathVariable UUID id) {
-        return customers.get(id);
+        Map<String, Object> out = customers.get(id);
+        out.put("documents", documents.list(id));
+        return out;
+    }
+
+    /** A KYC document: PDF, JPEG or PNG, up to 5 MB. */
+    @PostMapping(path = "/{id}/documents", consumes = org.springframework.http.MediaType.MULTIPART_FORM_DATA_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)
+    @PreAuthorize("hasAnyRole('CUSTOMER_SERVICE', 'BRANCH_MANAGER', 'COMPLIANCE')")
+    public CustomerDocuments.Document addDocument(@PathVariable UUID id, @RequestParam String kind,
+                                                  @RequestParam(required = false) String description,
+                                                  @RequestParam("file") org.springframework.web.multipart.MultipartFile file) {
+        return documents.add(id, kind, description, file, CurrentStaff.get());
+    }
+
+    /**
+     * The document. Images open in the browser, under a sandbox that runs nothing; PDFs are downloaded. Never cached:
+     * they are personal data.
+     */
+    @GetMapping("/{id}/documents/{document}")
+    @PreAuthorize(READERS)
+    public org.springframework.http.ResponseEntity<byte[]> document(@PathVariable UUID id, @PathVariable UUID document) {
+        CustomerDocuments.File f = documents.open(id, document);
+        boolean image = f.contentType().startsWith("image/");
+        org.springframework.http.ContentDisposition disposition = (image
+                ? org.springframework.http.ContentDisposition.inline() : org.springframework.http.ContentDisposition.attachment())
+                .filename(f.fileName(), java.nio.charset.StandardCharsets.UTF_8).build();
+        return org.springframework.http.ResponseEntity.ok()
+                .contentType(org.springframework.http.MediaType.parseMediaType(f.contentType()))
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
+                .header("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self'")
+                .header("X-Content-Type-Options", "nosniff")
+                .cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(f.content());
     }
 
     public record ChangeIn(String reason, CustomerService.CustomerIn customer) {}
