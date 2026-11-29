@@ -26,12 +26,12 @@ interface Rec { code: string; name: string; what: string; gl: string; sub_ledger
         <span class="tag" [class.good]="b.balanced" [class.bad]="!b.balanced" style="align-self:center">{{ b.balanced ? 'Balanced' : 'Not balanced' }}</span></form>
       <div class="cols">
         <section class="sheet"><h2>Assets</h2><table><tbody>
-          @for (l of b.assets; track l.code) { @if (+(l.balance ?? 0) !== 0) { <tr><td class="ref">{{ l.code }}</td><td>{{ l.name }}</td><td class="num">{{ fmt(l.balance) }}</td></tr> } }
+          @for (l of b.assets; track l.code) { @if (nonZero(l.balance)) { <tr><td class="ref">{{ l.code }}</td><td>{{ l.name }}</td><td class="num">{{ fmt(l.balance) }}</td></tr> } }
         </tbody><tfoot><tr><td colspan="2">Total assets</td><td class="num">{{ fmt(b.total_assets) }}</td></tr></tfoot></table></section>
         <section class="sheet"><h2>Liabilities and equity</h2><table><tbody>
-          @for (l of b.liabilities; track l.code) { @if (+(l.balance ?? 0) !== 0) { <tr><td class="ref">{{ l.code }}</td><td>{{ l.name }}</td><td class="num">{{ fmt(l.balance) }}</td></tr> } }
+          @for (l of b.liabilities; track l.code) { @if (nonZero(l.balance)) { <tr><td class="ref">{{ l.code }}</td><td>{{ l.name }}</td><td class="num">{{ fmt(l.balance) }}</td></tr> } }
           <tr class="heading"><td colspan="2">Total liabilities</td><td class="num">{{ fmt(b.total_liabilities) }}</td></tr>
-          @for (l of b.equity; track l.code) { @if (+(l.balance ?? 0) !== 0) { <tr><td class="ref">{{ l.code }}</td><td>{{ l.name }}</td><td class="num">{{ fmt(l.balance) }}</td></tr> } }
+          @for (l of b.equity; track l.code) { @if (nonZero(l.balance)) { <tr><td class="ref">{{ l.code }}</td><td>{{ l.name }}</td><td class="num">{{ fmt(l.balance) }}</td></tr> } }
           <tr><td></td><td>Profit for the period</td><td class="num">{{ fmt(b.profit_for_the_period) }}</td></tr>
         </tbody><tfoot><tr><td colspan="2">Total liabilities and equity</td><td class="num">{{ sum(b.total_liabilities, b.total_equity) }}</td></tr></tfoot></table></section>
       </div>
@@ -86,6 +86,10 @@ export class ReportsPage implements OnInit {
 
   fmt(v: string | number | null | undefined): string {
     return v === null || v === undefined ? '' : amount(String(v));
+  }
+
+  nonZero(v: string | undefined): boolean {
+    return Number(v ?? 0) !== 0;
   }
 
   sum(a: string, b: string): string {
