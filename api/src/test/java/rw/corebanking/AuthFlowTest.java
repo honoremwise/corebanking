@@ -52,8 +52,7 @@ class AuthFlowTest extends BaseTest {
         Staff s = newStaff(Role.FINANCE);
         MockHttpSession session = new MockHttpSession();
 
-        MvcResult state = mvc.perform(get("/api/auth/state").session(session)).andExpect(status().isOk()).andReturn();
-        assertThat(state.getResponse().getHeaders("Set-Cookie")).anyMatch(c -> c.startsWith("cb_csrf="));
+        mvc.perform(get("/api/auth/state").session(session)).andExpect(status().isOk());  // the cookie: CsrfCookieTest
         mvc.perform(post("/api/auth/login").session(session).contentType(MediaType.APPLICATION_JSON)
                 .content(write(Map.of("username", s.username(), "password", PASSWORD)))).andExpect(status().isForbidden());  // no CSRF header
 

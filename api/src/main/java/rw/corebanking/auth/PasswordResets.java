@@ -75,8 +75,12 @@ public class PasswordResets {
         if (recent != null && recent > 0) {
             return;  // one email every two minutes at most
         }
-        // Earlier links stop working (expired, not "used": used means a password was actually reset with it).
-        jdbc.update("UPDATE password_resets SET expires_at = :now WHERE staff_id = :id AND used_at IS NULL AND expires_at > :now",
+        // Earlier links stop working (expired, not "used": used means a password was actually reset with it). A second
+        // back, because the database keeps microseconds and rounds: "now" could be stored a moment after now.
+        jdbc.update("""
+                UPDATE password_resets SET expires_at = CAST(:now AS timestamptz) - interval '1 second'
+                WHERE staff_id = :id AND used_at IS NULL AND expires_at > :now
+                """,
                 new MapSqlParameterSource().addValue("id", s.id()).addValue("now", StaffRepository.odt(now)));
         byte[] raw = new byte[32];
         RANDOM.nextBytes(raw);
