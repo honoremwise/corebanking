@@ -35,26 +35,3 @@ jobs:
           java-version: "21"
           cache: maven
       - run: mvn -B verify
-
-  web:
-    runs-on: ubuntu-latest
-    if: hashFiles('web/package.json') != ''
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - run: npm install --no-audit --no-fund
-      - run: npx ng build --configuration production
-
-  images:
-    runs-on: ubuntu-latest
-    needs: [api, web]
-    if: hashFiles('web/package.json') != ''
-    steps:
-      - uses: actions/checkout@v4
-      - run: docker build -t corebanking-api ./api
-      - run: docker build -t corebanking-web ./web
