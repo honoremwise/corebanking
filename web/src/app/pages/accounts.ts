@@ -162,7 +162,7 @@ type Panel = 'transfer' | 'hold' | 'restriction' | 'close' | 'reactivate' | null
   template: `
     @if (error()) { <p class="alert error" role="alert">{{ error() }}</p> }
     @if (notice()) { <p class="alert ok">{{ notice() }}</p> }
-    @if (a(); as a) {
+    @if (acct(); as a) {
       <div class="page-head">
         <div>
           <p class="muted small" style="margin:0"><a routerLink="/accounts">Accounts</a> / <a [routerLink]="['/customers', a.customer_id]">{{ a.customer_name }}</a></p>
@@ -295,7 +295,7 @@ export class AccountPage implements OnInit {
   private api = inject(Api);
   private session = inject(Session);
   readonly id = input.required<string>();
-  readonly a = signal<Account | null>(null);
+  readonly acct = signal<Account | null>(null);
   readonly st = signal<Statement | null>(null);
   readonly others = signal<AccountRow[]>([]);
   readonly panel = signal<Panel>(null);
@@ -324,7 +324,7 @@ export class AccountPage implements OnInit {
   load(): void {
     this.api.account(this.id()).subscribe({
       next: (a) => {
-        this.a.set(a);
+        this.acct.set(a);
         this.api.accounts({ customer: a.customer_id }).subscribe((o) => this.others.set(o.filter((x) => x.id !== a.id && x.status === 'ACTIVE' && x.line !== 'FIXED_DEPOSIT')));
       },
       error: (e) => this.error.set(message(problem(e).code)),
