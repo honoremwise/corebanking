@@ -13,6 +13,7 @@ public record CoreProperties(
         boolean allowOwnerLogin,
         String publicUrl,
         String mailFrom,
+        String staffEmailDomain,
         Posting posting,
         Login login) {
 

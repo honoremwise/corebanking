@@ -113,7 +113,7 @@ export class Api {
     return id ? this.http.put<Branch>(`/api/branches/${id}`, b) : this.http.post<Branch>('/api/branches', b);
   }
   staff(): Observable<StaffMember[]> { return this.http.get<StaffMember[]>('/api/staff'); }
-  createStaff(s: { username: string; full_name: string; email: string | null; branch_id: string | null; roles: Role[]; one_time_password: string }): Observable<StaffMember> {
+  createStaff(s: { username: string; full_name: string; email: string; branch_id: string | null; roles: Role[] }): Observable<StaffMember> {
     return this.http.post<StaffMember>('/api/staff', s);
   }
   updateStaff(id: string, s: { full_name: string; email: string | null; branch_id: string | null; roles: Role[] }): Observable<StaffMember> {
@@ -122,9 +122,7 @@ export class Api {
   staffAction(id: string, action: 'deactivate' | 'activate' | 'unlock' | 'reset-mfa'): Observable<StaffMember> {
     return this.http.post<StaffMember>(`/api/staff/${id}/${action}`, {});
   }
-  resetPassword(id: string, oneTimePassword: string): Observable<StaffMember> {
-    return this.http.post<StaffMember>(`/api/staff/${id}/reset-password`, { one_time_password: oneTimePassword });
-  }
+  sendPasswordLink(id: string): Observable<StaffMember> { return this.http.post<StaffMember>(`/api/staff/${id}/send-password-link`, {}); }
 
   // Ledger
   glAccounts(): Observable<GlAccount[]> { return this.http.get<GlAccount[]>('/api/gl-accounts'); }

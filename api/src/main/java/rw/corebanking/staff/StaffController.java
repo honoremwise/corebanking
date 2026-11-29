@@ -41,14 +41,12 @@ public class StaffController {
                             boolean active, boolean mfaEnabled, boolean mustChangePassword, boolean locked,
                             Instant lastLoginAt, Instant createdAt) {}
 
+    /** No password: the person chooses it from the welcome email. */
     public record NewStaff(@NotBlank @Size(max = 40) String username, @NotBlank @Size(max = 120) String fullName,
-                           @Email @Size(max = 254) String email, UUID branchId, @NotNull Set<Role> roles,
-                           @NotBlank String oneTimePassword) {}
+                           @NotBlank @Email @Size(max = 254) String email, UUID branchId, @NotNull Set<Role> roles) {}
 
     public record StaffChange(@NotBlank @Size(max = 120) String fullName, @Email @Size(max = 254) String email,
                               UUID branchId, @NotNull Set<Role> roles) {}
-
-    public record NewPassword(@NotBlank String oneTimePassword) {}
 
     @GetMapping
     public List<StaffView> list() {
@@ -58,8 +56,8 @@ public class StaffController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public StaffView create(@Valid @RequestBody NewStaff data) {
-        return view(service.create(data.username(), data.fullName(), data.email(), data.branchId(), data.roles(),
-                data.oneTimePassword(), true, CurrentStaff.get().username()));
+        return view(service.invite(data.username(), data.fullName(), data.email(), data.branchId(), data.roles(),
+                CurrentStaff.get().username()));
     }
 
     @PutMapping("/{id}")
@@ -87,9 +85,10 @@ public class StaffController {
         return view(service.resetMfa(CurrentStaff.get(), id));
     }
 
-    @PostMapping("/{id}/reset-password")
-    public StaffView resetPassword(@PathVariable UUID id, @Valid @RequestBody NewPassword data) {
-        return view(service.resetPassword(CurrentStaff.get(), id, data.oneTimePassword()));
+    /** Emails the person a link to choose a new password (24 hours). */
+    @PostMapping("/{id}/send-password-link")
+    public StaffView sendPasswordLink(@PathVariable UUID id) {
+        return view(service.sendPasswordLink(CurrentStaff.get(), id));
     }
 
     private StaffView view(Staff s) {

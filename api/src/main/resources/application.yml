@@ -68,6 +68,9 @@ corebanking:
   # Where staff open the back office: links in emails point here (never taken from the request).
   public-url: ${CORE_PUBLIC_URL:http://localhost:8088}
   mail-from: ${CORE_MAIL_FROM:Nezal Corebanking <no-reply@corebanking.local>}
+  # When set (e.g. bank.rw), staff email addresses must be at this domain: welcome and reset links only go to
+  # mailboxes the bank's IT controls, not to an address an administrator chose.
+  staff-email-domain: ${CORE_STAFF_EMAIL_DOMAIN:}
   # Only for development: let the server start while signed in to the database as the owner of the tables.
   allow-owner-login: ${CORE_ALLOW_OWNER_LOGIN:false}
   posting:

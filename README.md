@@ -20,6 +20,10 @@ not been reviewed or approved by the National Bank of Rwanda (BNR).
   rows; migrations run separately as the owner of the tables. The server refuses to start with a login that could
   change history. Value dates go back at most 30 days (`CORE_MAX_BACK_VALUE_DAYS`).
 - **Separation of duties**: administrators and internal auditors hold no other role.
+- **Nobody knows another person's password**: a new member of staff gets a welcome email with a link to choose their
+  own password (3 days); a forgotten one gets a reset link (from "Forgot your password?", or sent by an
+  administrator). `CORE_STAFF_EMAIL_DOMAIN=bank.rw` keeps staff addresses to the bank's own mailboxes. Only the
+  very first administrator, made on the server with `create-admin`, types a password.
 - **Maker-checker**: manual journals and reversals are posted only when a second finance officer approves them.
 
 ## Run it

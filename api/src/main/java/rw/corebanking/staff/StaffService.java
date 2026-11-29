@@ -12,13 +12,17 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import rw.corebanking.audit.AuditService;
+import rw.corebanking.auth.PasswordResets;
+import rw.corebanking.config.CoreProperties;
 import rw.corebanking.common.ApiException;
 import rw.corebanking.security.Role;
 import rw.corebanking.security.StaffPrincipal;
 
 /**
- * Staff accounts. An administrator gives a new person a one-time password, which they must change when they first
- * sign in, then they register an authenticator app. Changing roles, deactivating or resetting signs them out.
+ * Staff accounts. A new person gets a welcome email with a link to choose their own password (an administrator never
+ * knows it), then registers an authenticator app at their first sign-in. A forgotten password: an administrator sends
+ * a reset link. Changing roles, deactivating or resetting signs them out. (The command line's create-admin, for the
+ * very first administrator, still takes a typed password: whoever runs it has the server.)
  */
 @Service
 public class StaffService {
@@ -27,12 +31,53 @@ public class StaffService {
     private final PasswordEncoder encoder;
     private final AuditService audit;
     private final NamedParameterJdbcTemplate jdbc;
+    private final PasswordResets links;
+    private final CoreProperties props;
+    private static final java.security.SecureRandom RANDOM = new java.security.SecureRandom();
 
-    public StaffService(StaffRepository staff, PasswordEncoder encoder, AuditService audit, NamedParameterJdbcTemplate jdbc) {
+    public StaffService(StaffRepository staff, PasswordEncoder encoder, AuditService audit, NamedParameterJdbcTemplate jdbc,
+                        PasswordResets links, CoreProperties props) {
         this.staff = staff;
         this.encoder = encoder;
         this.audit = audit;
         this.jdbc = jdbc;
+        this.links = links;
+        this.props = props;
+    }
+
+    /** A new member of staff, who chooses their own password from the welcome email. */
+    @Transactional
+    public Staff invite(String username, String fullName, String email, UUID branchId, Set<Role> roles, String createdBy) {
+        if (blank(email) == null) {
+            throw ApiException.invalid("email_required", "email");
+        }
+        byte[] raw = new byte[32];
+        RANDOM.nextBytes(raw);
+        String nobodyKnows = java.util.Base64.getEncoder().encodeToString(raw);  // replaced from the welcome link
+        Staff s = create(username, fullName, email, branchId, roles, nobodyKnows, true, createdBy);
+        links.send(s, PasswordResets.Purpose.WELCOME);
+        return s;
+    }
+
+    /** A forgotten password: a link to choose a new one, by email. Never for one's own account. */
+    @Transactional
+    public Staff sendPasswordLink(StaffPrincipal by, UUID id) {
+        Staff s = staff.byId(id).orElseThrow(ApiException::notFound);
+        if (by.id().equals(id)) {
+            throw ApiException.conflict("own_account");
+        }
+        links.send(s, PasswordResets.Purpose.ADMIN_RESET);
+        return s;
+    }
+
+    /** With CORE_STAFF_EMAIL_DOMAIN=bank.rw, only addresses at bank.rw (the bank's own mailboxes). */
+    public static void checkEmailDomain(String email, String domain) {
+        if (email == null || domain == null || domain.isBlank()) {
+            return;
+        }
+        if (!email.trim().toLowerCase(java.util.Locale.ROOT).endsWith("@" + domain.trim().toLowerCase(java.util.Locale.ROOT))) {
+            throw ApiException.invalid("email_domain", "email");
+        }
     }
 
     @Transactional
@@ -43,6 +88,7 @@ public class StaffService {
             throw ApiException.invalid("invalid_username", "username");
         }
         PasswordPolicy.check(password, name, "one_time_password");
+        checkEmailDomain(blank(email), props.staffEmailDomain());
         checkRoles(roles);
         checkBranch(branchId);
         UUID id = UUID.randomUUID();
@@ -69,6 +115,7 @@ public class StaffService {
             throw ApiException.conflict("own_roles");  // another administrator changes an administrator's access
         }
         checkRoles(wanted);
+        checkEmailDomain(blank(email), props.staffEmailDomain());
         checkBranch(branchId);
         staff.update(id, "full_name = :name, email = :email, branch_id = :branch"
                         + (rolesChanged ? ", session_version = session_version + 1" : ""),
@@ -78,6 +125,10 @@ public class StaffService {
         }
         Map<String, Object> details = new LinkedHashMap<>();
         details.put("roles_before", s.roles());
+        if (!java.util.Objects.equals(s.email(), blank(email))) {
+            details.put("email_before", s.email());
+            details.put("email_after", blank(email));
+        }
         details.put("roles_after", wanted);
         details.put("branch_id", branchId);
         audit.record("staff.updated", "staff", id, details);
@@ -113,32 +164,6 @@ public class StaffService {
         staff.update(id, "mfa_secret = NULL, mfa_enabled = false, session_version = session_version + 1", new MapSqlParameterSource());
         audit.record("staff.mfa_reset", "staff", id, Map.of("username", s.username()));
         return staff.byId(id).orElseThrow();
-    }
-
-    /** A forgotten password: a new one-time password, changed at the next sign-in. */
-    @Transactional
-    public Staff resetPassword(StaffPrincipal by, UUID id, String oneTimePassword) {
-        Staff s = staff.byId(id).orElseThrow(ApiException::notFound);
-        if (by.id().equals(id)) {
-            throw ApiException.conflict("own_account");
-        }
-        PasswordPolicy.check(oneTimePassword, s.username(), "one_time_password");
-        staff.update(id, "password_hash = :hash, must_change_password = true, failed_logins = 0, locked_until = NULL, "
-                + "session_version = session_version + 1", new MapSqlParameterSource().addValue("hash", encoder.encode(oneTimePassword)));
-        audit.record("staff.password_reset", "staff", id, Map.of("username", s.username()));
-        return staff.byId(id).orElseThrow();
-    }
-
-    /**
-     * Separation of duties: whoever manages access (ADMIN) or checks everyone's work (AUDITOR) holds no other role, so
-     * an administrator never also moves money and an auditor never audits their own work.
-     */
-    static void checkRoles(Set<Role> roles) {
-        for (Role alone : EnumSet.of(Role.ADMIN, Role.AUDITOR)) {
-            if (roles.contains(alone) && roles.size() > 1) {
-                throw ApiException.invalid("role_conflict", "roles");
-            }
-        }
     }
 
     private void checkBranch(UUID branchId) {

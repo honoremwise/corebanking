@@ -27,10 +27,9 @@ class AdminTest extends BaseTest {
         person.put("username", "new.teller");
         person.put("full_name", "New Teller");
         person.put("roles", List.of("TELLER"));
-        person.put("one_time_password", "short");
         mvc.perform(post("/api/staff").with(as(admin)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(write(person)))
-                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.code").value("password_too_short"));
-        person.put("one_time_password", "a one-time passphrase");
+                .andExpect(status().isUnprocessableEntity()).andExpect(jsonPath("$.field").value("email"));  // the welcome goes there
+        person.put("email", "new.teller@example.rw");
         mvc.perform(post("/api/staff").with(as(admin)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(write(person)))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.must_change_password").value(true))
                 .andExpect(jsonPath("$.mfa_enabled").value(false));

@@ -59,6 +59,13 @@ public class PasswordResets {
         this.clock = clock;
     }
 
+    /** Why a link is sent: decides how long it works and what the email says. */
+    public enum Purpose { RESET, WELCOME, ADMIN_RESET }
+
+    static final Duration WELCOME_VALID_FOR = Duration.ofDays(3);
+    static final Duration ADMIN_RESET_VALID_FOR = Duration.ofHours(24);
+
+    /** "Forgot your password?": the same answer whoever asks; one email every two minutes at most. */
     @Transactional
     public void request(String username) {
         String name = username.trim().toLowerCase();
@@ -68,20 +75,43 @@ public class PasswordResets {
                     Map.of("reason", s == null ? "unknown" : !s.active() ? "inactive" : "no_email"));
             return;
         }
-        Instant now = clock.instant();
         Integer recent = jdbc.queryForObject("SELECT count(*) FROM password_resets WHERE staff_id = :id AND created_at > :since",
-                new MapSqlParameterSource().addValue("id", s.id()).addValue("since", StaffRepository.odt(now.minus(RESEND_AFTER))),
-                Integer.class);
+                new MapSqlParameterSource().addValue("id", s.id())
+                        .addValue("since", StaffRepository.odt(clock.instant().minus(RESEND_AFTER))), Integer.class);
         if (recent != null && recent > 0) {
-            return;  // one email every two minutes at most
+            return;
         }
+        issue(s, Purpose.RESET);
+    }
+
+    /**
+     * A link for someone else: a new member of staff choosing their first password (WELCOME, 3 days), or a reset an
+     * administrator asked for (ADMIN_RESET, 24 hours). The administrator never knows the password.
+     */
+    @Transactional
+    public void send(Staff s, Purpose purpose) {
+        if (s.email() == null || s.email().isBlank()) {
+            throw ApiException.invalid("email_required", "email");
+        }
+        if (!s.active()) {
+            throw ApiException.conflict("inactive");
+        }
+        issue(s, purpose);
+    }
+
+    private void issue(Staff s, Purpose purpose) {
+        Instant now = clock.instant();
+        Duration valid = switch (purpose) {
+            case RESET -> VALID_FOR;
+            case WELCOME -> WELCOME_VALID_FOR;
+            case ADMIN_RESET -> ADMIN_RESET_VALID_FOR;
+        };
         // Earlier links stop working (expired, not "used": used means a password was actually reset with it). A second
         // back, because the database keeps microseconds and rounds: "now" could be stored a moment after now.
         jdbc.update("""
                 UPDATE password_resets SET expires_at = CAST(:now AS timestamptz) - interval '1 second'
                 WHERE staff_id = :id AND used_at IS NULL AND expires_at > :now
-                """,
-                new MapSqlParameterSource().addValue("id", s.id()).addValue("now", StaffRepository.odt(now)));
+                """, new MapSqlParameterSource().addValue("id", s.id()).addValue("now", StaffRepository.odt(now)));
         byte[] raw = new byte[32];
         RANDOM.nextBytes(raw);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
@@ -90,22 +120,50 @@ public class PasswordResets {
                 VALUES (:id, :staff, :hash, :now, :expires, :ip)
                 """, new MapSqlParameterSource().addValue("id", UUID.randomUUID()).addValue("staff", s.id())
                 .addValue("hash", hash(token)).addValue("now", StaffRepository.odt(now))
-                .addValue("expires", StaffRepository.odt(now.plus(VALID_FOR))).addValue("ip", ClientIp.current()));
-        audit.record(s.id(), s.username(), "auth.reset_requested", "staff", s.id(), Map.of());
+                .addValue("expires", StaffRepository.odt(now.plus(valid))).addValue("ip", ClientIp.current()));
+        audit.record(switch (purpose) {
+            case RESET -> "auth.reset_requested";
+            case WELCOME -> "staff.welcome_sent";
+            case ADMIN_RESET -> "staff.reset_link_sent";
+        }, "staff", s.id(), Map.of("username", s.username()));
         String link = props.publicUrl().replaceAll("/+$", "") + "/reset-password?token=" + token;
-        mailer.send(s.email(), "Reset your Nezal Corebanking password", """
-                Hello %s,
+        switch (purpose) {
+            case WELCOME -> mailer.send(s.email(), "Welcome to Nezal Corebanking: choose your password", """
+                    Hello %s,
 
-                Someone asked to reset the password of your Nezal Corebanking account (%s) at %s.
+                    An account was made for you in Nezal Corebanking at %s. Your username is: %s
 
-                To choose a new password, open this link within 30 minutes. It works once:
-                %s
+                    To choose your password, open this link within 3 days. It works once:
+                    %s
 
-                You will still need the code from your authenticator app to sign in.
+                    Then sign in and set up an authenticator app on your phone (Google Authenticator, Microsoft
+                    Authenticator, Authy...). Nobody else knows your password: never share it.
+                    """.formatted(s.fullName(), props.bankName(), s.username(), link));
+            case ADMIN_RESET -> mailer.send(s.email(), "Reset your Nezal Corebanking password", """
+                    Hello %s,
 
-                If you did not ask for this, ignore this email: your password stays as it is. Tell your administrator
-                if it happens again.
-                """.formatted(s.fullName(), s.username(), props.bankName(), link));
+                    An administrator at %s sent you a link to choose a new password for your account (%s).
+
+                    Open this link within 24 hours. It works once:
+                    %s
+
+                    You will still need the code from your authenticator app to sign in. If you did not ask for this,
+                    tell your administrator.
+                    """.formatted(s.fullName(), props.bankName(), s.username(), link));
+            case RESET -> mailer.send(s.email(), "Reset your Nezal Corebanking password", """
+                    Hello %s,
+
+                    Someone asked to reset the password of your Nezal Corebanking account (%s) at %s.
+
+                    To choose a new password, open this link within 30 minutes. It works once:
+                    %s
+
+                    You will still need the code from your authenticator app to sign in.
+
+                    If you did not ask for this, ignore this email: your password stays as it is. Tell your administrator
+                    if it happens again.
+                    """.formatted(s.fullName(), s.username(), props.bankName(), link));
+        }
     }
 
     @Transactional

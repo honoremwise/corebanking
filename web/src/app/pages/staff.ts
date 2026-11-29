@@ -4,7 +4,7 @@ import { Api, Branch, ROLES, Role, StaffMember, problem } from '../core/api';
 import { Session } from '../core/session';
 import { ROLE_DUTIES, ROLE_NAMES, message } from '../core/text';
 
-interface Form { id: string | null; username: string; full_name: string; email: string; branch_id: string; roles: Set<Role>; one_time_password: string }
+interface Form { id: string | null; username: string; full_name: string; email: string; branch_id: string; roles: Set<Role> }
 
 /**
  * Staff and their roles. A new person gets a one-time password, given to them in person, and changes it at their first
@@ -28,14 +28,14 @@ interface Form { id: string | null; username: string; full_name: string; email: 
           <div class="grid">
             @if (!f.id) { <label>Username<input name="username" [(ngModel)]="f.username" class="ref" maxlength="40" required autocomplete="off"></label> }
             <label>Full name<input name="full_name" [(ngModel)]="f.full_name" maxlength="120" required></label>
-            <label>Email<input name="email" type="email" [(ngModel)]="f.email" maxlength="254"></label>
+            <label>Email<input name="email" type="email" [(ngModel)]="f.email" maxlength="254" [required]="!f.id"></label>
             <label>Branch<select name="branch" [(ngModel)]="f.branch_id">
               <option value="">All branches (head office)</option>
               @for (b of branches(); track b.id) { @if (b.active) { <option [value]="b.id">{{ b.code }} · {{ b.name }}</option> } }
             </select></label>
             @if (!f.id) {
-              <label>One-time password<input name="otp" type="password" [(ngModel)]="f.one_time_password" autocomplete="new-password" minlength="12" required></label>
-              <p class="wide muted small">Give it to the person directly, never by email or chat. They change it when they first sign in, then register an authenticator app.</p>
+              <p class="wide muted small">They get a welcome email with a link to choose their own password (it works for 3 days), then
+                set up an authenticator app when they first sign in. Nobody else ever knows their password.</p>
             }
           </div>
           <h2 style="margin-top:16px">Roles</h2>
@@ -77,14 +77,14 @@ interface Form { id: string | null; username: string; full_name: string; email: 
               </td>
               <td class="nowrap">
                 @if (resetting() === s.id) {
-                  <input type="password" [(ngModel)]="newOtp" name="newOtp" placeholder="New one-time password" aria-label="New one-time password" autocomplete="new-password">
-                  <button class="btn small" type="button" (click)="resetPassword(s)" [disabled]="newOtp.length < 12">Set</button>
+                  <span class="small">Email {{ s.email }} a link to choose a new password?</span>
+                  <button class="btn small" type="button" (click)="sendLink(s)">Send link</button>
                   <button class="btn ghost small" type="button" (click)="resetting.set(null)">Cancel</button>
                 } @else {
                   <button class="btn ghost small" type="button" (click)="edit(s)">Change</button>
                   @if (s.id !== session.me()?.id) {
                     @if (s.locked) { <button class="btn ghost small" type="button" (click)="act(s, 'unlock')">Unlock</button> }
-                    <button class="btn ghost small" type="button" (click)="resetting.set(s.id); newOtp = ''">New password</button>
+                    @if (s.email && s.active) { <button class="btn ghost small" type="button" (click)="resetting.set(s.id)">Send password link</button> }
                     @if (s.mfa_enabled) { <button class="btn ghost small" type="button" (click)="act(s, 'reset-mfa')">New authenticator</button> }
                     <button class="btn ghost small" type="button" (click)="act(s, s.active ? 'deactivate' : 'activate')">{{ s.active ? 'Deactivate' : 'Reactivate' }}</button>
                   }
@@ -110,7 +110,6 @@ export class StaffPage implements OnInit {
   readonly error = signal<string | null>(null);
   readonly notice = signal<string | null>(null);
   readonly busy = signal(false);
-  newOtp = '';
 
   ngOnInit(): void {
     this.load();
@@ -123,13 +122,13 @@ export class StaffPage implements OnInit {
 
   startNew(): void {
     this.notice.set(null);
-    this.form.set({ id: null, username: '', full_name: '', email: '', branch_id: '', roles: new Set(), one_time_password: '' });
+    this.form.set({ id: null, username: '', full_name: '', email: '', branch_id: '', roles: new Set() });
   }
 
   edit(s: StaffMember): void {
     this.notice.set(null);
     this.form.set({ id: s.id, username: s.username, full_name: s.full_name, email: s.email ?? '', branch_id: s.branch_id ?? '',
-      roles: new Set(s.roles), one_time_password: '' });
+      roles: new Set(s.roles) });
   }
 
   toggle(f: Form, r: Role): void {
@@ -156,9 +155,9 @@ export class StaffPage implements OnInit {
       this.api.updateStaff(f.id, { full_name: f.full_name.trim(), email: f.email.trim() || null, branch_id: f.branch_id || null, roles })
         .subscribe({ next: () => { this.notice.set('Saved.'); done(); }, error: fail });
     } else {
-      this.api.createStaff({ username: f.username.trim().toLowerCase(), full_name: f.full_name.trim(), email: f.email.trim() || null,
-        branch_id: f.branch_id || null, roles, one_time_password: f.one_time_password })
-        .subscribe({ next: (s) => { this.notice.set(`${s.full_name} can now sign in as ${s.username} with the one-time password.`); done(); }, error: fail });
+      this.api.createStaff({ username: f.username.trim().toLowerCase(), full_name: f.full_name.trim(), email: f.email.trim(),
+        branch_id: f.branch_id || null, roles })
+        .subscribe({ next: (s) => { this.notice.set(`Welcome email sent to ${s.email}: ${s.full_name} chooses a password, then signs in as ${s.username}.`); done(); }, error: fail });
     }
   }
 
@@ -167,10 +166,10 @@ export class StaffPage implements OnInit {
     this.api.staffAction(s.id, action).subscribe({ next: () => this.load(), error: (e) => this.error.set(message(problem(e).code)) });
   }
 
-  resetPassword(s: StaffMember): void {
+  sendLink(s: StaffMember): void {
     this.error.set(null);
-    this.api.resetPassword(s.id, this.newOtp).subscribe({
-      next: () => { this.resetting.set(null); this.newOtp = ''; this.notice.set(`New one-time password set for ${s.username}.`); this.load(); },
+    this.api.sendPasswordLink(s.id).subscribe({
+      next: () => { this.resetting.set(null); this.notice.set(`Link sent to ${s.email}. It works once, for 24 hours.`); this.load(); },
       error: (e) => this.error.set(message(problem(e).code)),
     });
   }

@@ -14,15 +14,15 @@ import { message } from '../core/text';
         <div class="card">
           <div class="mark"><span class="logo"><svg width="34" height="34" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#1B2438"/><path d="M10 23V9h2.6l6.8 9.4V9H22v14h-2.6l-6.8-9.4V23z" fill="#2ED3A0"/></svg> Nezal <small>Corebanking</small></span></div>
           @if (done()) {
-            <h1>Password changed</h1>
-            <p class="lead">Sign in with your new password and the code from your authenticator app.</p>
+            <h1>Password saved</h1>
+            <p class="lead">Sign in with it. The first time, you set up an authenticator app; after that, you type its code.</p>
             <a class="btn" routerLink="/sign-in">Go to sign in</a>
           } @else if (!token) {
             <h1>Link not complete</h1>
             <p class="lead">Open the link from the email again, or ask for a new one.</p>
             <a class="btn" routerLink="/sign-in">Back to sign in</a>
           } @else {
-            <h1>Choose a new password</h1>
+            <h1>Choose your password</h1>
             <p class="lead">At least 12 characters; a short sentence works well.</p>
             @if (error()) { <p class="alert error" role="alert">{{ error() }}</p> }
             <form (ngSubmit)="save()">
