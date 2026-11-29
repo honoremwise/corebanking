@@ -105,6 +105,11 @@ export interface StatementLine {
   business_date: string; value_date: string; code: string; code_name: string; narrative: string; debit: string; credit: string; balance_after: string; ref: string;
 }
 export interface Statement extends Account { from: string; to: string; opening_balance: string; closing_balance: string; entries: StatementLine[] }
+export interface Desk {
+  till: { id: string; status: string; balance: string; opened_on: string | null; counted: string | null } | null;
+  movements: { kind: string; amount: string; created_at: string; ref: string; narrative: string }[];
+  vault: string | null; tills: { id: string; status: string; balance: string; opened_on: string | null; teller: string }[];
+}
 export interface AuditLine { id: number; at: string; username: string | null; action: string; entity: string | null; entity_id: string | null; details: Record<string, unknown>; ip: string | null }
 
 /** The code and field of a refusal from the core, e.g. { code: 'not_balanced', field: 'lines' }. */
@@ -238,6 +243,15 @@ export class Api {
   releaseHold(id: string): Observable<{ approval_id: string }> { return this.http.post<{ approval_id: string }>(`/api/holds/${id}/release`, {}); }
   reverseEntry(ref: string, reason: string): Observable<{ approval_id: string }> {
     return this.http.post<{ approval_id: string }>(`/api/account-entries/${encodeURIComponent(ref)}/reverse`, { reason });
+  }
+
+  // Teller and reports
+  desk(): Observable<Desk> { return this.http.get<Desk>('/api/teller'); }
+  teller(action: 'till/open' | 'till/close' | 'deposit' | 'withdrawal' | 'vault', body: Record<string, unknown>): Observable<{ ref?: string; approval_id?: string }> {
+    return this.http.post<{ ref?: string; approval_id?: string }>(`/api/teller/${action}`, body);
+  }
+  report<T>(name: 'balance-sheet' | 'income-statement' | 'reconciliation', p: Record<string, string | undefined> = {}): Observable<T> {
+    return this.http.get<T>(`/api/reports/${name}`, { params: params(p) });
   }
 
   // Approvals and audit

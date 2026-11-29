@@ -113,7 +113,7 @@ abstract class AccountTestSupport extends BaseTest {
     }
 
     void cashIn(String account, String amount) {
-        UUID cash = jdbc.queryForObject("SELECT id FROM gl_accounts WHERE code = '1020'", Map.of(), UUID.class);
+        UUID cash = jdbc.queryForObject("SELECT id FROM gl_accounts WHERE code = '1100'", Map.of(), UUID.class);
         UUID branch = jdbc.queryForObject("SELECT branch_id FROM accounts WHERE id = :id", Map.of("id", UUID.fromString(account)), UUID.class);
         ledger.book(new AccountLedger.Booking("Test cash", "DEP", "CASH", null, branch, officer.id(), null, null,
                 List.of(AccountLedger.Leg.credit(UUID.fromString(account), new BigDecimal(amount), null)),

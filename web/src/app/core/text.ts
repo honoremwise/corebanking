@@ -89,6 +89,14 @@ const MESSAGES: Record<string, string> = {
   balance_must_be_moved: 'Choose where the balance goes.',
   use_account_reversal: 'This entry moved customers\' money: reverse it from the account (a branch manager approves).',
   not_an_account_movement: 'This journal entry did not move a customer account.',
+  gl_missing: 'A GL account the cash desk needs is missing or closed (1010, 1020, 1100, 5400, 4900).',
+  staff_has_no_branch: 'Your staff record has no branch: an administrator sets it.',
+  not_enough_cash_in_vault: 'Not enough cash in the vault.',
+  till_already_open: 'Your till is already open (or waiting to open or close).',
+  till_not_opening: 'This till is no longer waiting to open.',
+  till_not_closing: 'This till is no longer waiting to close.',
+  till_not_open: 'Open your till first (the head teller approves).',
+  not_enough_cash_in_till: 'Not enough cash in the till.',
   reset_link_invalid: 'This link has expired or was already used. Ask for a new one.',
   forbidden: 'Your role does not allow this.',
   offline: 'Nezal Corebanking cannot be reached. Check your connection and try again.',
@@ -140,7 +148,7 @@ export const ROLE_DUTIES: Record<string, string> = {
   AUDITOR: 'Reads everything, including the audit log. Changes nothing; holds no other role.',
   COMPLIANCE: 'Approves new customers and their KYC; AML later.',
   CUSTOMER_SERVICE: 'Opens customers and accounts, makes transfers, places holds.',
-  TELLER: 'Cash in and out (later phase).', HEAD_TELLER: 'Vault and tills (later phase).',
+  TELLER: 'Takes deposits and pays withdrawals at their till.', HEAD_TELLER: 'Keeps the vault; approves tills and cash above the limit.',
   BRANCH_MANAGER: 'Approves account openings, large transfers, hold releases, closures and reversals.', CREDIT_OFFICER: 'Loan applications (later phase).', CREDIT_MANAGER: 'Loan approvals (later phase).',
 };
 

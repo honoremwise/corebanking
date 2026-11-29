@@ -10,6 +10,8 @@ import { ChartPage } from './pages/chart';
 import { CustomerPage, CustomersPage, NewCustomerPage } from './pages/customers';
 import { HomePage } from './pages/home';
 import { ProductsPage } from './pages/products';
+import { ReportsPage } from './pages/reports';
+import { TellerPage } from './pages/teller';
 import { EntryPage, JournalPage, NewJournalPage } from './pages/journal';
 import { ResetPasswordPage } from './pages/reset-password';
 import { SignInPage } from './pages/sign-in';
@@ -33,6 +35,8 @@ export const routes: Routes = [
   { path: 'accounts', component: AccountsPage, canActivate: [signedIn, onlyFor(...ACCOUNT_READERS)] },
   { path: 'accounts/:id', component: AccountPage, canActivate: [signedIn, onlyFor(...ACCOUNT_READERS)] },
   { path: 'products', component: ProductsPage, canActivate: [signedIn] },
+  { path: 'teller', component: TellerPage, canActivate: [signedIn, onlyFor('TELLER', 'HEAD_TELLER', 'BRANCH_MANAGER', 'AUDITOR')] },
+  { path: 'reports', component: ReportsPage, canActivate: [signedIn, onlyFor('FINANCE', 'AUDITOR')] },
   { path: 'journal', component: JournalPage, canActivate: [signedIn, onlyFor('FINANCE', 'AUDITOR')] },
   { path: 'journal/new', component: NewJournalPage, canActivate: [signedIn, onlyFor('FINANCE')] },
   { path: 'journal/:ref', component: EntryPage, canActivate: [signedIn, onlyFor('FINANCE', 'AUDITOR')] },

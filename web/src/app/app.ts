@@ -31,10 +31,14 @@ import { ROLE_NAMES } from './core/text';
             <a routerLink="/accounts" routerLinkActive="on">Accounts</a>
           }
           <a routerLink="/products" routerLinkActive="on">Products and charges</a>
+          @if (session.has('TELLER', 'HEAD_TELLER', 'BRANCH_MANAGER', 'AUDITOR')) {
+            <a routerLink="/teller" routerLinkActive="on">Teller and vault</a>
+          }
           @if (session.has('FINANCE', 'AUDITOR')) {
             <p class="group">General ledger</p>
             <a routerLink="/journal" routerLinkActive="on">Journal</a>
             <a routerLink="/trial-balance" routerLinkActive="on">Trial balance</a>
+            <a routerLink="/reports" routerLinkActive="on">Financial reports</a>
           }
           <a routerLink="/chart" routerLinkActive="on">Chart of accounts</a>
           @if (session.has('OPERATIONS', 'FINANCE', 'AUDITOR', 'ADMIN')) {
