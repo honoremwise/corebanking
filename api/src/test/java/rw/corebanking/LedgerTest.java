@@ -9,10 +9,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
@@ -22,6 +24,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.support.TransactionTemplate;
 import rw.corebanking.calendar.BusinessDateService;
+import rw.corebanking.ledger.LedgerService;
 import rw.corebanking.security.Role;
 import rw.corebanking.staff.Staff;
 
@@ -33,6 +36,8 @@ class LedgerTest extends BaseTest {
     TransactionTemplate tx;
     @Autowired
     BusinessDateService days;
+    @Autowired
+    LedgerService ledger;
 
     private ResultActions postAs(Staff s, String url, Object body) throws Exception {
         return mvc.perform(post(url).with(as(s)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(write(body)));
@@ -124,7 +129,13 @@ class LedgerTest extends BaseTest {
     @Test
     void theDatabaseRefusesToChangeTheJournalOrBookAnUnbalancedEntry() {
         Staff maker = newStaff(Role.FINANCE);
+        Staff checker = newStaff(Role.FINANCE);
         LocalDate day = days.current().date();
+        UUID other = jdbc.queryForObject("SELECT id FROM gl_accounts WHERE code = '1600'", Map.of(), UUID.class);
+        UUID liability = jdbc.queryForObject("SELECT id FROM gl_accounts WHERE code = '2400'", Map.of(), UUID.class);
+        ledger.post(new LedgerService.Posting("A real entry", "MANUAL", null, null, maker.id(), checker.id(), null,
+                List.of(new LedgerService.Line(other, new BigDecimal("10"), null, null),
+                        new LedgerService.Line(liability, null, new BigDecimal("10"), null))));
         assertThatThrownBy(() -> jdbc.update("UPDATE journal_lines SET debit = debit WHERE id > 0", Map.of()))
                 .isInstanceOf(DataAccessException.class);
         assertThatThrownBy(() -> jdbc.update("DELETE FROM audit_log WHERE id > 0", Map.of()))
