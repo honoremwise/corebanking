@@ -81,6 +81,30 @@ export interface CustomerDocument {
   sha256: string; uploaded_by: string; uploaded_at: string;
 }
 export interface FieldChange { field: string; before: string | null; after: string | null }
+export interface Product {
+  id: string; code: string; name: string; line: 'CURRENT' | 'SAVINGS' | 'FIXED_DEPOSIT'; currency: string; interest_rate: string;
+  capitalise: string; min_balance: string; min_opening: string; dormant_after_days: number | null; term_days: number | null;
+  status: 'ACTIVE' | 'RETIRED'; balance_gl_code: string; balance_gl_name: string; interest_gl_code: string | null; accounts: number;
+  charge_codes: string[];
+}
+export interface Charge {
+  id: string; code: string; name: string; kind: 'MONTHLY' | 'TRANSACTION'; event: string | null; flat_amount: string; percent: string;
+  min_amount: string | null; max_amount: string | null; active: boolean; income_gl_code: string; income_gl_name: string;
+}
+export interface AccountRow {
+  id: string; number: string; title: string; status: string; balance: string; restriction: string; currency: string; maturity_date: string | null;
+  product_code: string; product_name: string; line: string; customer_number: string; customer_id: string; customer_name: string;
+}
+export interface Hold { id: string; amount: string; reason: string; until_date: string | null; status: string; created_at: string; placed_by: string }
+export interface Account extends AccountRow {
+  accrued_interest: string; interest_rate: string; restriction_reason: string | null; opened_on: string | null; closed_on: string | null;
+  last_activity_on: string | null; principal: string | null; maturity_instruction: string | null; payout_account: string | null;
+  funding_account: string | null; min_balance: string; branch_code: string; available: string; holds: Hold[];
+}
+export interface StatementLine {
+  business_date: string; value_date: string; code: string; code_name: string; narrative: string; debit: string; credit: string; balance_after: string; ref: string;
+}
+export interface Statement extends Account { from: string; to: string; opening_balance: string; closing_balance: string; entries: StatementLine[] }
 export interface AuditLine { id: number; at: string; username: string | null; action: string; entity: string | null; entity_id: string | null; details: Record<string, unknown>; ip: string | null }
 
 /** The code and field of a refusal from the core, e.g. { code: 'not_balanced', field: 'lines' }. */
@@ -186,6 +210,34 @@ export class Api {
   }
   openCustomer(c: CustomerInput): Observable<{ id: string; number: string; status: string; risk_rating: Risk; approval_id: string }> {
     return this.http.post<{ id: string; number: string; status: string; risk_rating: Risk; approval_id: string }>('/api/customers', c);
+  }
+
+  // Products, charges, accounts
+  products(): Observable<Product[]> { return this.http.get<Product[]>('/api/products'); }
+  charges(): Observable<Charge[]> { return this.http.get<Charge[]>('/api/charges'); }
+  saveProduct(p: Record<string, unknown>, id?: string): Observable<{ approval_id: string }> {
+    return id ? this.http.put<{ approval_id: string }>(`/api/products/${id}`, p) : this.http.post<{ approval_id: string }>('/api/products', p);
+  }
+  saveCharge(c: Record<string, unknown>, id?: string): Observable<{ approval_id: string }> {
+    return id ? this.http.put<{ approval_id: string }>(`/api/charges/${id}`, c) : this.http.post<{ approval_id: string }>('/api/charges', c);
+  }
+  accounts(f: { customer?: string; q?: string }): Observable<AccountRow[]> { return this.http.get<AccountRow[]>('/api/accounts', { params: params(f) }); }
+  account(id: string): Observable<Account> { return this.http.get<Account>(`/api/accounts/${id}`); }
+  statement(id: string, from?: string, to?: string): Observable<Statement> {
+    return this.http.get<Statement>(`/api/accounts/${id}/statement`, { params: params({ from, to }) });
+  }
+  openAccount(a: Record<string, unknown>): Observable<{ id: string; number: string; approval_id: string }> {
+    return this.http.post<{ id: string; number: string; approval_id: string }>('/api/accounts', a);
+  }
+  transfer(t: Record<string, unknown>): Observable<{ ref?: string; approval_id?: string }> {
+    return this.http.post<{ ref?: string; approval_id?: string }>('/api/transfers', t);
+  }
+  accountAction(id: string, action: 'holds' | 'restriction' | 'reactivate' | 'close', body: Record<string, unknown>): Observable<{ id?: string; approval_id?: string }> {
+    return this.http.post<{ id?: string; approval_id?: string }>(`/api/accounts/${id}/${action}`, body);
+  }
+  releaseHold(id: string): Observable<{ approval_id: string }> { return this.http.post<{ approval_id: string }>(`/api/holds/${id}/release`, {}); }
+  reverseEntry(ref: string, reason: string): Observable<{ approval_id: string }> {
+    return this.http.post<{ approval_id: string }>(`/api/account-entries/${encodeURIComponent(ref)}/reverse`, { reason });
   }
 
   // Approvals and audit

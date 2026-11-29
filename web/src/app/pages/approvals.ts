@@ -69,7 +69,7 @@ interface StoredLine { gl_code: string; debit: string | null; credit: string | n
                 <button class="btn ghost" type="button" (click)="rejecting.set(null)">Cancel</button>
               } @else {
                 <button class="btn ghost" type="button" (click)="rejecting.set(a.id); reason = ''">Reject…</button>
-                <button class="btn" type="button" (click)="approve(a)" [disabled]="busy()">{{ a.kind === 'CUSTOMER_ONBOARDING' ? 'Approve customer' : a.kind === 'CUSTOMER_CHANGE' ? 'Approve change' : a.kind.startsWith('CALENDAR') || a.kind === 'BUSINESS_DATE_AHEAD' ? 'Approve' : 'Approve and post' }}</button>
+                <button class="btn" type="button" (click)="approve(a)" [disabled]="busy()">{{ a.kind === 'CUSTOMER_ONBOARDING' ? 'Approve customer' : a.kind === 'CUSTOMER_CHANGE' ? 'Approve change' : a.kind === 'MANUAL_JOURNAL' || a.kind === 'REVERSAL' ? 'Approve and post' : 'Approve' }}</button>
               }
             } @else if (a.mine) {
               <span class="muted small">Waiting for another officer.</span>
@@ -108,7 +108,10 @@ export class ApprovalsPage implements OnInit {
   }
 
   kindName(kind: string): string {
-    return ({ MANUAL_JOURNAL: 'Manual journal', REVERSAL: 'Reversal', CUSTOMER_ONBOARDING: 'New customer', CUSTOMER_CHANGE: 'Customer change', CALENDAR_SETTINGS: 'Calendar settings', CALENDAR_DAY: 'Calendar day', BUSINESS_DATE_AHEAD: 'Close of business ahead of the system date' } as Record<string, string>)[kind] ?? kind;
+    return ({ MANUAL_JOURNAL: 'Manual journal', REVERSAL: 'Reversal', CUSTOMER_ONBOARDING: 'New customer', CUSTOMER_CHANGE: 'Customer change', CALENDAR_SETTINGS: 'Calendar settings', CALENDAR_DAY: 'Calendar day', BUSINESS_DATE_AHEAD: 'Close of business ahead of the system date',
+      PRODUCT_SETUP: 'Product', CHARGE_SETUP: 'Charge', ACCOUNT_OPENING: 'Account opening', ACCOUNT_OPENING_HIGH_RISK: 'Account opening (high-risk customer)',
+      TRANSFER: 'Transfer above the limit', HOLD_RELEASE: 'Hold release', ACCOUNT_RESTRICTION: 'Posting restriction',
+      ACCOUNT_REACTIVATION: 'Reactivation of a dormant account', ACCOUNT_CLOSURE: 'Account closure', ACCOUNT_REVERSAL: 'Reversal of an account movement' } as Record<string, string>)[kind] ?? kind;
   }
 
   changes(a: Approval): FieldChange[] {

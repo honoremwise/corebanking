@@ -3,7 +3,7 @@ import { LowerCasePipe, TitleCasePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { Observable } from 'rxjs';
-import { Api, Branch, Customer, CustomerInput, CustomerRow, FieldChange, OwnerInput, Risk, problem } from '../core/api';
+import { AccountRow, Api, Branch, Customer, CustomerInput, CustomerRow, FieldChange, OwnerInput, Risk, problem } from '../core/api';
 import { Session } from '../core/session';
 import { FIELD_NAMES, amount, message } from '../core/text';
 
@@ -431,6 +431,19 @@ export class NewCustomerPage implements OnInit {
           <p class="muted small" style="margin:10px 0 0">Every look at this record is kept in the audit log.</p>
         </section>
       </div>
+      <div class="page-head" style="margin:8px 0 10px"><h2 style="margin:0">Accounts</h2>
+        @if (c.status === 'ACTIVE' && canOpenAccount()) { <a class="btn ghost small" [routerLink]="['/customers', c.id, 'open-account']">Open an account</a> }</div>
+      <div class="table-wrap" style="margin-bottom:16px">
+        <table>
+          <thead><tr><th>Account</th><th>Product</th><th>Status</th><th class="num">Balance (RWF)</th></tr></thead>
+          <tbody>
+            @for (x of accounts(); track x.id) {
+              <tr><td class="ref nowrap"><a [routerLink]="['/accounts', x.id]">{{ accNum(x.number) }}</a></td><td class="small">{{ x.product_name }}</td>
+                <td class="small">{{ x.status }}</td><td class="num">{{ fmt(x.balance) }}</td></tr>
+            } @empty { <tr><td colspan="4" class="empty">No accounts yet.</td></tr> }
+          </tbody>
+        </table>
+      </div>
       <h2 style="margin-top:8px">Documents</h2>
       <div class="table-wrap" style="margin-bottom:12px">
         <table>
@@ -485,6 +498,9 @@ export class CustomerPage implements OnInit {
   readonly canChange = computed(() => this.session.has('CUSTOMER_SERVICE', 'BRANCH_MANAGER', 'COMPLIANCE'));
   readonly risk = riskClass;
 
+  readonly accounts = signal<AccountRow[]>([]);
+  readonly canOpenAccount = computed(() => this.session.has('CUSTOMER_SERVICE', 'BRANCH_MANAGER'));
+  readonly accNum = (n: string) => (n && n.length === 12 ? `${n.slice(0, 4)} ${n.slice(4, 8)} ${n.slice(8)}` : n);
   readonly documentKinds = Object.entries(DOCUMENT_KINDS);
   readonly busy = signal(false);
   readonly docError = signal<string | null>(null);
@@ -524,6 +540,7 @@ export class CustomerPage implements OnInit {
   }
 
   ngOnInit(): void {
+    this.api.accounts({ customer: this.id() }).subscribe({ next: (a) => this.accounts.set(a), error: () => undefined });
     this.api.customer(this.id()).subscribe({ next: (c) => this.customer.set(c), error: (e) => this.error.set(message(problem(e).code)) });
   }
 

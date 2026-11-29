@@ -168,3 +168,12 @@ input.num { text-align: right; }
 .day .sys { font-variant-numeric: tabular-nums; color: var(--ink); font-weight: 600; }
 .weekdays { display: flex; flex-wrap: wrap; gap: 8px; }
 .weekdays label.check { border: 1px solid var(--field); border-radius: 8px; padding: 6px 12px; }
+
+/* Printing a statement or a record: the page only, no menus or buttons. */
+@media print {
+  .side, .top, .actions, .btn, form.row, nav { display: none !important; }
+  .shell { display: block; }
+  main { padding: 0; max-width: none; }
+  body { background: #fff; }
+  .sheet, .table-wrap { box-shadow: none; border-color: #bbb; }
+}

@@ -27,6 +27,10 @@ import { ROLE_NAMES } from './core/text';
               <a routerLink="/customers/new" routerLinkActive="on">Open a customer</a>
             }
           }
+          @if (session.has('CUSTOMER_SERVICE', 'COMPLIANCE', 'BRANCH_MANAGER', 'TELLER', 'HEAD_TELLER', 'CREDIT_OFFICER', 'CREDIT_MANAGER', 'AUDITOR', 'FINANCE')) {
+            <a routerLink="/accounts" routerLinkActive="on">Accounts</a>
+          }
+          <a routerLink="/products" routerLinkActive="on">Products and charges</a>
           @if (session.has('FINANCE', 'AUDITOR')) {
             <p class="group">General ledger</p>
             <a routerLink="/journal" routerLinkActive="on">Journal</a>
