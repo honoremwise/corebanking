@@ -71,14 +71,31 @@ public class CustomerService {
 
     public record Opened(UUID id, String number, String status, String riskRating, UUID approvalId) {}
 
-    @Transactional
-    public Opened open(CustomerIn in, StaffPrincipal maker) {
+    /** A customer's details after every check: the columns to store, the owners, and the risk they give. */
+    record Validated(Map<String, Object> columns, List<OwnerIn> owners, CustomerRisk.Rating risk) {
+        String displayName() {
+            return (String) columns.get("display_name");
+        }
+    }
+
+    /** Columns a change may touch: everything but the type, the branch and the record's own bookkeeping. */
+    static final List<String> EDITABLE = List.of("display_name", "first_name", "last_name", "other_names", "date_of_birth",
+            "gender", "nationality", "id_type", "id_number", "id_expiry", "occupation", "employer", "legal_name", "trading_name",
+            "registration_number", "tin", "incorporation_date", "industry", "phone", "email", "country", "province", "district",
+            "sector", "cell", "village", "street", "source_of_funds", "expected_monthly_turnover", "pep", "pep_details",
+            "risk_rating");
+
+    /**
+     * Every check on a customer's details, for opening and for changes alike. {@code self} is the customer being
+     * changed (so it is not its own duplicate), or null when opening.
+     */
+    Validated validate(CustomerIn in, UUID fallbackBranch, UUID self) {
         LocalDate today = days.current().date();
         boolean individual = "INDIVIDUAL".equals(in.type());
         if (!individual && !"COMPANY".equals(in.type())) {
             throw ApiException.invalid("invalid", "type");
         }
-        UUID branch = in.branchId() != null ? in.branchId() : maker.branchId();
+        UUID branch = in.branchId() != null ? in.branchId() : fallbackBranch;
         if (branch == null) {
             throw ApiException.invalid("branch_required", "branch_id");
         }
@@ -100,11 +117,14 @@ public class CustomerService {
             throw ApiException.invalid("pep_details_required", "pep_details");
         }
 
-        String displayName;
+        Map<String, Object> c = new LinkedHashMap<>();
+        for (String col : EDITABLE) {
+            c.put(col, null);
+        }
+        c.put("type", in.type());
+        c.put("branch_id", branch);
+        List<OwnerIn> owners = new ArrayList<>();
         String nationality = null;
-        String idType = null;
-        String idNumber = null;
-        List<OwnerIn> owners = in.beneficialOwners() == null ? List.of() : in.beneficialOwners();
         if (individual) {
             String first = required(in.firstName(), "first_name");
             String last = required(in.lastName(), "last_name");
@@ -121,117 +141,307 @@ public class CustomerService {
                 throw ApiException.invalid("invalid", "gender");
             }
             nationality = code(required(in.nationality(), "nationality"), "nationality");
-            idType = Kyc.idType(in.idType(), "id_type");
-            idNumber = Kyc.idNumber(idType, in.idNumber(), in.dateOfBirth(), "id_number");
+            String idType = Kyc.idType(in.idType(), "id_type");
+            String idNumber = Kyc.idNumber(idType, in.idNumber(), in.dateOfBirth(), "id_number");
             if (in.idExpiry() != null && !in.idExpiry().isAfter(today)) {
                 throw ApiException.invalid("id_expired", "id_expiry");
             }
             if ("PASSPORT".equals(idType) && in.idExpiry() == null) {
                 throw ApiException.invalid("required", "id_expiry");
             }
-            if (!owners.isEmpty()) {
+            if (in.beneficialOwners() != null && !in.beneficialOwners().isEmpty()) {
                 throw ApiException.invalid("owners_only_for_companies", "beneficial_owners");
             }
-            displayName = (first + " " + (text(in.otherNames()) == null ? "" : in.otherNames().trim() + " ") + last).trim();
+            String other = text(in.otherNames());
+            c.put("display_name", (first + " " + (other == null ? "" : other + " ") + last).trim());
+            c.put("first_name", first);
+            c.put("last_name", last);
+            c.put("other_names", other);
+            c.put("date_of_birth", in.dateOfBirth());
+            c.put("gender", text(in.gender()));
+            c.put("nationality", nationality);
+            c.put("id_type", idType);
+            c.put("id_number", idNumber);
+            c.put("id_expiry", in.idExpiry());
+            c.put("occupation", text(in.occupation()));
+            c.put("employer", text(in.employer()));
+            duplicateCheck(true, idType, idNumber, null, self);
         } else {
-            displayName = required(in.legalName(), "legal_name");
-            required(in.registrationNumber(), "registration_number");
+            String legal = required(in.legalName(), "legal_name");
+            String registration = required(in.registrationNumber(), "registration_number");
             if (text(in.tin()) != null && !in.tin().trim().matches("\\d{9}")) {
                 throw ApiException.invalid("invalid_tin", "tin");
             }
             if (in.incorporationDate() != null && in.incorporationDate().isAfter(today)) {
                 throw ApiException.invalid("invalid", "incorporation_date");
             }
-            if (owners.isEmpty()) {
+            List<OwnerIn> given = in.beneficialOwners() == null ? List.of() : in.beneficialOwners();
+            if (given.isEmpty()) {
                 throw ApiException.invalid("owners_required", "beneficial_owners");
             }
-            if (owners.size() > 20) {
+            if (given.size() > 20) {
                 throw ApiException.invalid("too_many_owners", "beneficial_owners");
             }
             BigDecimal total = BigDecimal.ZERO;
-            for (int i = 0; i < owners.size(); i++) {
-                OwnerIn o = owners.get(i);
+            for (int i = 0; i < given.size(); i++) {
+                OwnerIn o = given.get(i);
                 String f = "beneficial_owners." + i;
-                required(o.fullName(), f + ".full_name");
-                code(required(o.nationality(), f + ".nationality"), f + ".nationality");
+                String name = required(o.fullName(), f + ".full_name");
+                String nat = code(required(o.nationality(), f + ".nationality"), f + ".nationality");
                 String t = Kyc.idType(o.idType(), f + ".id_type");
-                Kyc.idNumber(t, o.idNumber(), o.dateOfBirth(), f + ".id_number");
+                String number = Kyc.idNumber(t, o.idNumber(), o.dateOfBirth(), f + ".id_number");
                 if (o.ownershipPercent() == null || o.ownershipPercent().signum() <= 0
-                        || o.ownershipPercent().compareTo(new BigDecimal("100")) > 0 || o.ownershipPercent().scale() > 2) {
+                        || o.ownershipPercent().compareTo(new BigDecimal("100")) > 0 || o.ownershipPercent().stripTrailingZeros().scale() > 2) {
                     throw ApiException.invalid("invalid_percent", f + ".ownership_percent");
                 }
                 total = total.add(o.ownershipPercent());
+                owners.add(new OwnerIn(name, nat, t, number, o.dateOfBirth(), o.ownershipPercent().setScale(2, java.math.RoundingMode.UNNECESSARY), o.pep()));
             }
             if (total.compareTo(new BigDecimal("100")) > 0) {
                 throw ApiException.invalid("ownership_over_100", "beneficial_owners");
             }
+            c.put("display_name", legal);
+            c.put("legal_name", legal);
+            c.put("trading_name", text(in.tradingName()));
+            c.put("registration_number", registration);
+            c.put("tin", text(in.tin()));
+            c.put("incorporation_date", in.incorporationDate());
+            c.put("industry", text(in.industry()));
+            duplicateCheck(false, null, null, registration, self);
         }
-
-        duplicateCheck(individual, idType, idNumber, in.registrationNumber());
+        c.put("phone", phone);
+        c.put("email", email);
+        c.put("country", country);
+        c.put("province", text(in.province()));
+        c.put("district", text(in.district()));
+        c.put("sector", text(in.sector()));
+        c.put("cell", text(in.cell()));
+        c.put("village", text(in.village()));
+        c.put("street", text(in.street()));
+        c.put("source_of_funds", sourceOfFunds);
+        c.put("expected_monthly_turnover", turnover);
+        c.put("pep", in.pep());
+        c.put("pep_details", in.pep() ? pepDetails : null);
         CustomerRisk.Rating risk = CustomerRisk.rate(in.type(), nationality, country, in.pep(), turnover,
-                owners.stream().map(o -> new CustomerRisk.Owner(o.nationality().trim().toUpperCase(Locale.ROOT), o.pep())).toList());
+                owners.stream().map(o -> new CustomerRisk.Owner(o.nationality(), o.pep())).toList());
+        c.put("risk_rating", risk.level());
+        return new Validated(c, owners, risk);
+    }
 
+    @Transactional
+    public Opened open(CustomerIn in, StaffPrincipal maker) {
+        Validated v = validate(in, maker.branchId(), null);
         UUID id = UUID.randomUUID();
         Long seq = jdbc.queryForObject("SELECT nextval('customer_number_seq')", Map.of(), Long.class);
         String number = "C" + String.format("%08d", seq);
-        MapSqlParameterSource p = new MapSqlParameterSource()
-                .addValue("id", id).addValue("number", number).addValue("type", in.type()).addValue("name", displayName)
-                .addValue("branch", branch)
-                .addValue("first", individual ? in.firstName().trim() : null).addValue("last", individual ? in.lastName().trim() : null)
-                .addValue("other", individual ? text(in.otherNames()) : null).addValue("dob", individual ? in.dateOfBirth() : null)
-                .addValue("gender", individual ? text(in.gender()) : null).addValue("nationality", nationality)
-                .addValue("idType", idType).addValue("idNumber", idNumber).addValue("idExpiry", individual ? in.idExpiry() : null)
-                .addValue("occupation", individual ? text(in.occupation()) : null).addValue("employer", individual ? text(in.employer()) : null)
-                .addValue("legal", individual ? null : in.legalName().trim()).addValue("trading", individual ? null : text(in.tradingName()))
-                .addValue("reg", individual ? null : in.registrationNumber().trim()).addValue("tin", individual ? null : text(in.tin()))
-                .addValue("inc", individual ? null : in.incorporationDate()).addValue("industry", individual ? null : text(in.industry()))
-                .addValue("phone", phone).addValue("email", email).addValue("country", country)
-                .addValue("province", text(in.province())).addValue("district", text(in.district())).addValue("sector", text(in.sector()))
-                .addValue("cell", text(in.cell())).addValue("village", text(in.village())).addValue("street", text(in.street()))
-                .addValue("funds", sourceOfFunds).addValue("turnover", turnover).addValue("pep", in.pep()).addValue("pepDetails", pepDetails)
-                .addValue("risk", risk.level()).addValue("reasons", write(risk.reasons())).addValue("by", maker.id());
+        MapSqlParameterSource p = new MapSqlParameterSource().addValue("id", id).addValue("number", number)
+                .addValue("reasons", write(v.risk().reasons())).addValue("by", maker.id());
+        StringBuilder cols = new StringBuilder("id, number, status, risk_reasons, created_by");
+        StringBuilder vals = new StringBuilder(":id, :number, 'PENDING', CAST(:reasons AS jsonb), :by");
+        for (Map.Entry<String, Object> e : v.columns().entrySet()) {
+            cols.append(", ").append(e.getKey());
+            vals.append(", :").append(e.getKey());
+            p.addValue(e.getKey(), e.getValue());
+        }
         try {
-            jdbc.update("""
-                    INSERT INTO customers (id, number, type, status, display_name, branch_id, first_name, last_name, other_names,
-                        date_of_birth, gender, nationality, id_type, id_number, id_expiry, occupation, employer, legal_name,
-                        trading_name, registration_number, tin, incorporation_date, industry, phone, email, country, province,
-                        district, sector, cell, village, street, source_of_funds, expected_monthly_turnover, pep, pep_details,
-                        risk_rating, risk_reasons, created_by)
-                    VALUES (:id, :number, :type, 'PENDING', :name, :branch, :first, :last, :other, :dob, :gender, :nationality,
-                        :idType, :idNumber, :idExpiry, :occupation, :employer, :legal, :trading, :reg, :tin, :inc, :industry,
-                        :phone, :email, :country, :province, :district, :sector, :cell, :village, :street, :funds, :turnover,
-                        :pep, :pepDetails, :risk, CAST(:reasons AS jsonb), :by)
-                    """, p);
+            jdbc.update("INSERT INTO customers (" + cols + ") VALUES (" + vals + ")", p);
         } catch (DuplicateKeyException e) {
             throw ApiException.conflict("duplicate_customer");
         }
-        for (OwnerIn o : owners) {
-            String t = Kyc.idType(o.idType(), "id_type");
-            jdbc.update("""
-                    INSERT INTO beneficial_owners (id, customer_id, full_name, nationality, id_type, id_number, date_of_birth,
-                        ownership_percent, pep)
-                    VALUES (:id, :customer, :name, :nationality, :idType, :idNumber, :dob, :percent, :pep)
-                    """, new MapSqlParameterSource().addValue("id", UUID.randomUUID()).addValue("customer", id)
-                    .addValue("name", o.fullName().trim()).addValue("nationality", o.nationality().trim().toUpperCase(Locale.ROOT))
-                    .addValue("idType", t).addValue("idNumber", Kyc.idNumber(t, o.idNumber(), o.dateOfBirth(), "id_number"))
-                    .addValue("dob", o.dateOfBirth()).addValue("percent", o.ownershipPercent()).addValue("pep", o.pep()));
-        }
+        insertOwners(id, v.owners());
         Map<String, Object> details = new LinkedHashMap<>();
         details.put("number", number);
         details.put("type", in.type());
-        details.put("risk_rating", risk.level());
+        details.put("risk_rating", v.risk().level());
         audit.record("customer.opened", "customer", id, details);
 
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("customer_id", id.toString());
         payload.put("number", number);
-        payload.put("name", displayName);
+        payload.put("name", v.displayName());
         payload.put("type", in.type());
-        payload.put("risk_rating", risk.level());
-        payload.put("risk_reasons", risk.reasons());
-        String summary = "New customer: " + displayName + " (" + number + ") · " + risk.level().toLowerCase(Locale.ROOT) + " risk";
-        UUID approval = approvals.create(KIND, summary.length() > 300 ? summary.substring(0, 300) : summary, payload, maker);
-        return new Opened(id, number, "PENDING", risk.level(), approval);
+        payload.put("risk_rating", v.risk().level());
+        payload.put("risk_reasons", v.risk().reasons());
+        String summary = "New customer: " + v.displayName() + " (" + number + ") · " + v.risk().level().toLowerCase(Locale.ROOT) + " risk";
+        UUID approval = approvals.create(KIND, cut(summary), payload, maker);
+        return new Opened(id, number, "PENDING", v.risk().level(), approval);
+    }
+
+    public static final String CHANGE_KIND = "CUSTOMER_CHANGE";
+
+    public record Change(String field, String before, String after) {}
+
+    /**
+     * A change to an active customer's details, applied when compliance approves (as a new customer is). The request
+     * carries the new details in full and what changes, field by field. One change waits at a time.
+     */
+    @Transactional
+    public UUID requestChange(UUID id, String reason, CustomerIn in, StaffPrincipal maker) {
+        Map<String, Object> current = currentRow(id);
+        if (!"ACTIVE".equals(current.get("status"))) {
+            throw ApiException.conflict("customer_not_active");
+        }
+        if (!current.get("type").equals(in.type())) {
+            throw ApiException.invalid("type_cannot_change", "type");
+        }
+        Integer waiting = jdbc.queryForObject("""
+                SELECT count(*) FROM approvals WHERE kind = :kind AND status = 'PENDING' AND payload ->> 'customer_id' = :id
+                """, new MapSqlParameterSource().addValue("kind", CHANGE_KIND).addValue("id", id.toString()), Integer.class);
+        if (waiting != null && waiting > 0) {
+            throw ApiException.conflict("change_waiting");
+        }
+        String why = required(reason, "reason");
+        CustomerIn sameBranch = withBranch(in, (UUID) current.get("branch_id"));
+        Validated v = validate(sameBranch, null, id);
+        List<Change> changes = diff(current, v, owners(id));
+        if (changes.isEmpty()) {
+            throw ApiException.invalid("nothing_changed", null);
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("customer_id", id.toString());
+        payload.put("number", current.get("number"));
+        payload.put("name", current.get("display_name"));
+        payload.put("reason", why.length() > 300 ? why.substring(0, 300) : why);
+        payload.put("changes", changes);
+        payload.put("risk_before", current.get("risk_rating"));
+        payload.put("risk_after", v.risk().level());
+        payload.put("details", sameBranch);
+        String summary = "Change to " + current.get("display_name") + " (" + current.get("number") + "): "
+                + String.join(", ", changes.stream().map(Change::field).toList());
+        UUID approval = approvals.create(CHANGE_KIND, cut(summary), payload, maker);
+        audit.record("customer.change_requested", "customer", id, Map.of("fields", changes.stream().map(Change::field).toList()));
+        return approval;
+    }
+
+    /** Compliance approved a change: checked again (things may have moved on), then applied. */
+    @Transactional
+    public String applyChange(JsonNode payload) {
+        UUID id = UUID.fromString(payload.get("customer_id").asText());
+        Map<String, Object> current = currentRowForUpdate(id);
+        if (!"ACTIVE".equals(current.get("status"))) {
+            throw ApiException.conflict("customer_not_active");
+        }
+        CustomerIn in;
+        try {
+            in = json.treeToValue(payload.get("details"), CustomerIn.class);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
+        Validated v = validate(withBranch(in, (UUID) current.get("branch_id")), null, id);
+        List<Change> changes = diff(current, v, owners(id));
+        MapSqlParameterSource p = new MapSqlParameterSource().addValue("id", id).addValue("reasons", write(v.risk().reasons()));
+        StringBuilder set = new StringBuilder("risk_reasons = CAST(:reasons AS jsonb)");
+        for (String col : EDITABLE) {
+            set.append(", ").append(col).append(" = :").append(col);
+            p.addValue(col, v.columns().get(col));
+        }
+        // A higher risk brings the KYC review forward; a lower one keeps the date already set.
+        LocalDate due = v.risk().reviewDue(days.current().date());
+        LocalDate currentDue = (LocalDate) current.get("kyc_review_due");
+        p.addValue("due", currentDue == null || due.isBefore(currentDue) ? due : currentDue);
+        set.append(", kyc_review_due = :due");
+        try {
+            jdbc.update("UPDATE customers SET " + set + " WHERE id = :id", p);
+        } catch (DuplicateKeyException e) {
+            throw ApiException.conflict("duplicate_customer");
+        }
+        if (changes.stream().anyMatch(c -> c.field().equals("beneficial_owners"))) {
+            jdbc.update("UPDATE beneficial_owners SET removed_at = now() WHERE customer_id = :id AND removed_at IS NULL", Map.of("id", id));
+            insertOwners(id, v.owners());
+        }
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("changes", changes);
+        details.put("risk_rating", v.risk().level());
+        audit.record("customer.changed", "customer", id, details);
+        return (String) current.get("number");
+    }
+
+    private void insertOwners(UUID customer, List<OwnerIn> owners) {
+        for (OwnerIn o : owners) {
+            jdbc.update("""
+                    INSERT INTO beneficial_owners (id, customer_id, full_name, nationality, id_type, id_number, date_of_birth,
+                        ownership_percent, pep)
+                    VALUES (:id, :customer, :name, :nationality, :idType, :idNumber, :dob, :percent, :pep)
+                    """, new MapSqlParameterSource().addValue("id", UUID.randomUUID()).addValue("customer", customer)
+                    .addValue("name", o.fullName()).addValue("nationality", o.nationality()).addValue("idType", o.idType())
+                    .addValue("idNumber", o.idNumber()).addValue("dob", o.dateOfBirth()).addValue("percent", o.ownershipPercent())
+                    .addValue("pep", o.pep()));
+        }
+    }
+
+    private List<OwnerIn> owners(UUID customer) {
+        return jdbc.query("""
+                SELECT full_name, nationality, id_type, id_number, date_of_birth, ownership_percent, pep FROM beneficial_owners
+                WHERE customer_id = :id AND removed_at IS NULL ORDER BY ownership_percent DESC, full_name
+                """, Map.of("id", customer), (rs, i) -> new OwnerIn(rs.getString(1), rs.getString(2), rs.getString(3),
+                rs.getString(4), rs.getObject(5, LocalDate.class), rs.getBigDecimal(6), rs.getBoolean(7)));
+    }
+
+    /** What a change would do, field by field, in words a person checks (owners as one line). */
+    static List<Change> diff(Map<String, Object> current, Validated v, List<OwnerIn> currentOwners) {
+        List<Change> out = new ArrayList<>();
+        for (String col : EDITABLE) {
+            String before = shown(current.get(col));
+            String after = shown(v.columns().get(col));
+            if (!java.util.Objects.equals(before, after)) {
+                out.add(new Change(col, before, after));
+            }
+        }
+        if ("COMPANY".equals(current.get("type"))) {
+            String before = ownersText(currentOwners);
+            String after = ownersText(v.owners());
+            if (!before.equals(after)) {
+                out.add(new Change("beneficial_owners", before, after));
+            }
+        }
+        return out;
+    }
+
+    private static String ownersText(List<OwnerIn> owners) {
+        return String.join("; ", owners.stream()
+                .sorted(java.util.Comparator.comparing(OwnerIn::ownershipPercent).reversed().thenComparing(OwnerIn::fullName))
+                .map(o -> o.fullName() + " (" + o.nationality() + ", " + o.idType() + " " + o.idNumber() + ", "
+                        + o.ownershipPercent().stripTrailingZeros().toPlainString() + "%" + (o.pep() ? ", PEP" : "") + ")")
+                .toList());
+    }
+
+    private static String shown(Object v) {
+        if (v == null) {
+            return null;
+        }
+        if (v instanceof BigDecimal b) {
+            return b.stripTrailingZeros().toPlainString();
+        }
+        String s = v.toString();
+        return s.isEmpty() ? null : s;
+    }
+
+    private static CustomerIn withBranch(CustomerIn in, UUID branch) {
+        return new CustomerIn(in.type(), branch, in.firstName(), in.lastName(), in.otherNames(), in.dateOfBirth(), in.gender(),
+                in.nationality(), in.idType(), in.idNumber(), in.idExpiry(), in.occupation(), in.employer(), in.legalName(),
+                in.tradingName(), in.registrationNumber(), in.tin(), in.incorporationDate(), in.industry(), in.phone(), in.email(),
+                in.country(), in.province(), in.district(), in.sector(), in.cell(), in.village(), in.street(), in.sourceOfFunds(),
+                in.expectedMonthlyTurnover(), in.pep(), in.pepDetails(), in.beneficialOwners());
+    }
+
+    private Map<String, Object> currentRow(UUID id) {
+        List<Map<String, Object>> rows = jdbc.query("SELECT * FROM customers WHERE id = :id", Map.of("id", id), (rs, i) -> row(rs));
+        if (rows.isEmpty()) {
+            throw ApiException.notFound();
+        }
+        return rows.get(0);
+    }
+
+    private Map<String, Object> currentRowForUpdate(UUID id) {
+        List<Map<String, Object>> rows = jdbc.query("SELECT * FROM customers WHERE id = :id FOR UPDATE", Map.of("id", id), (rs, i) -> row(rs));
+        if (rows.isEmpty()) {
+            throw ApiException.notFound();
+        }
+        return rows.get(0);
+    }
+
+    private static String cut(String summary) {
+        return summary.length() > 300 ? summary.substring(0, 300) : summary;
     }
 
     /** Compliance approved: the customer becomes ACTIVE, with the date their KYC is next reviewed. */
@@ -299,8 +509,13 @@ public class CustomerService {
         Map<String, Object> out = found.get(0);
         out.put("beneficial_owners", jdbc.query("""
                 SELECT full_name, nationality, id_type, id_number, date_of_birth, ownership_percent, pep
-                FROM beneficial_owners WHERE customer_id = :id ORDER BY ownership_percent DESC, full_name
+                FROM beneficial_owners WHERE customer_id = :id AND removed_at IS NULL ORDER BY ownership_percent DESC, full_name
                 """, Map.of("id", id), (rs, i) -> row(rs)));
+        out.put("pending_change", jdbc.query("""
+                SELECT id, maker_name, created_at, payload -> 'changes' AS changes, payload ->> 'reason' AS reason FROM approvals
+                WHERE kind = :kind AND status = 'PENDING' AND payload ->> 'customer_id' = :id
+                """, new MapSqlParameterSource().addValue("kind", CHANGE_KIND).addValue("id", id.toString()), (rs, i) -> row(rs))
+                .stream().findFirst().orElse(null));
         out.put("approval", jdbc.query("""
                 SELECT id, status, checker_name, decided_at, reason FROM approvals
                 WHERE kind = :kind AND payload ->> 'customer_id' = :id ORDER BY created_at DESC LIMIT 1
@@ -310,13 +525,15 @@ public class CustomerService {
         return out;
     }
 
-    private void duplicateCheck(boolean individual, String idType, String idNumber, String registration) {
-        List<String> same = individual
-                ? jdbc.query("SELECT number FROM customers WHERE type = 'INDIVIDUAL' AND id_type = :t AND id_number = :n "
-                        + "AND status IN ('PENDING', 'ACTIVE')", new MapSqlParameterSource().addValue("t", idType).addValue("n", idNumber),
-                        (rs, i) -> rs.getString(1))
-                : jdbc.query("SELECT number FROM customers WHERE type = 'COMPANY' AND registration_number = :r "
-                        + "AND status IN ('PENDING', 'ACTIVE')", Map.of("r", registration.trim()), (rs, i) -> rs.getString(1));
+    private void duplicateCheck(boolean individual, String idType, String idNumber, String registration, UUID self) {
+        MapSqlParameterSource p = new MapSqlParameterSource().addValue("t", idType).addValue("n", idNumber)
+                .addValue("r", registration).addValue("self", self);
+        List<String> same = jdbc.query(individual
+                ? "SELECT number FROM customers WHERE type = 'INDIVIDUAL' AND id_type = :t AND id_number = :n "
+                        + "AND status IN ('PENDING', 'ACTIVE') AND (CAST(:self AS uuid) IS NULL OR id <> :self)"
+                : "SELECT number FROM customers WHERE type = 'COMPANY' AND registration_number = :r "
+                        + "AND status IN ('PENDING', 'ACTIVE') AND (CAST(:self AS uuid) IS NULL OR id <> :self)",
+                p, (rs, i) -> rs.getString(1));
         if (!same.isEmpty()) {
             throw new ApiException(org.springframework.http.HttpStatus.CONFLICT, "duplicate_customer", same.get(0));
         }

@@ -36,6 +36,10 @@ const MESSAGES: Record<string, string> = {
   email_required: 'Give an email address: the link to choose a password goes there.',
   email_domain: 'Use the bank\'s own email address for staff.',
   inactive: 'This account is deactivated.',
+  customer_not_active: 'Only an active customer can be changed.',
+  type_cannot_change: 'A customer cannot change between individual and company.',
+  change_waiting: 'A change to this customer is already waiting for compliance.',
+  nothing_changed: 'Nothing was changed.',
   reset_link_invalid: 'This link has expired or was already used. Ask for a new one.',
   forbidden: 'Your role does not allow this.',
   offline: 'Nezal Corebanking cannot be reached. Check your connection and try again.',
@@ -89,6 +93,17 @@ export const ROLE_DUTIES: Record<string, string> = {
   CUSTOMER_SERVICE: 'Opens customers (approved by compliance).',
   TELLER: 'Cash in and out (later phase).', HEAD_TELLER: 'Vault and tills (later phase).',
   BRANCH_MANAGER: 'Branch approvals (later phase).', CREDIT_OFFICER: 'Loan applications (later phase).', CREDIT_MANAGER: 'Loan approvals (later phase).',
+};
+
+/** How the core names a customer's fields, in words. */
+export const FIELD_NAMES: Record<string, string> = {
+  display_name: 'Name', first_name: 'First name', last_name: 'Last name', other_names: 'Other names', date_of_birth: 'Date of birth',
+  gender: 'Sex', nationality: 'Nationality', id_type: 'Document', id_number: 'Document number', id_expiry: 'Document expires',
+  occupation: 'Occupation', employer: 'Employer', legal_name: 'Legal name', trading_name: 'Trading name',
+  registration_number: 'RDB registration', tin: 'TIN', incorporation_date: 'Incorporated', industry: 'Industry', phone: 'Phone',
+  email: 'Email', country: 'Country', province: 'Province', district: 'District', sector: 'Sector', cell: 'Cell', village: 'Village',
+  street: 'Street', source_of_funds: 'Source of funds', expected_monthly_turnover: 'Expected monthly turnover (RWF)',
+  pep: 'Politically exposed', pep_details: 'Why politically exposed', risk_rating: 'Risk rating', beneficial_owners: 'Beneficial owners',
 };
 
 /** 1500000.5 -> "1,500,000.50": amounts stay strings from the core; only the display is grouped. */

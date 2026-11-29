@@ -189,4 +189,70 @@ class CustomerTest extends BaseTest {
         mvc.perform(get("/api/customers").with(as(teller))).andExpect(status().isOk());
         mvc.perform(get("/api/customers").with(as(finance))).andExpect(status().isForbidden());
     }
+
+    private Map<String, Object> change(String reason, Map<String, Object> customer) {
+        Map<String, Object> c = new HashMap<>();
+        c.put("reason", reason);
+        c.put("customer", customer);
+        return c;
+    }
+
+    @Test
+    void anActiveCustomerChangesOnlyWhenComplianceApproves() throws Exception {
+        Staff officer = newStaff(Role.CUSTOMER_SERVICE);
+        Staff compliance = newStaff(Role.COMPLIANCE);
+        Map<String, Object> c = person(1975);
+        JsonNode opened = open(officer, c);
+        String id = opened.get("id").asText();
+        postAs(officer, "/api/customers/" + id + "/changes", change("Moved", c)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("customer_not_active"));
+        postAs(compliance, "/api/approvals/" + opened.get("approval_id").asText() + "/approve", Map.of()).andExpect(status().isOk());
+
+        postAs(officer, "/api/customers/" + id + "/changes", change("No change", c)).andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("nothing_changed"));
+        Map<String, Object> asCompany = new HashMap<>(c);
+        asCompany.put("type", "COMPANY");
+        postAs(officer, "/api/customers/" + id + "/changes", change("Type", asCompany)).andExpect(jsonPath("$.code").value("type_cannot_change"));
+
+        Map<String, Object> changed = new HashMap<>(c);
+        changed.put("phone", "0722 000 111");
+        changed.put("pep", true);
+        changed.put("pep_details", "Appointed to a ministry in 2026");
+        JsonNode asked = body(postAs(officer, "/api/customers/" + id + "/changes", change("Customer brought new details", changed))
+                .andExpect(status().isCreated()).andReturn());
+        postAs(officer, "/api/customers/" + id + "/changes", change("Again", changed)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("change_waiting"));
+        mvc.perform(get("/api/customers/" + id).with(as(compliance))).andExpect(jsonPath("$.phone").value("+250788123456"))
+                .andExpect(jsonPath("$.pending_change.reason").value("Customer brought new details"))
+                .andExpect(jsonPath("$.pending_change.changes[?(@.field == 'phone')].after").value("+250722000111"))
+                .andExpect(jsonPath("$.pending_change.changes[?(@.field == 'risk_rating')].after").value("HIGH"));
+
+        postAs(officer, "/api/approvals/" + asked.get("approval_id").asText() + "/approve", Map.of())
+                .andExpect(jsonPath("$.code").value("own_request"));
+        postAs(compliance, "/api/approvals/" + asked.get("approval_id").asText() + "/approve", Map.of()).andExpect(status().isOk());
+        LocalDate today = days.current().date();
+        mvc.perform(get("/api/customers/" + id).with(as(officer))).andExpect(jsonPath("$.phone").value("+250722000111"))
+                .andExpect(jsonPath("$.risk_rating").value("HIGH")).andExpect(jsonPath("$.pep").value(true))
+                .andExpect(jsonPath("$.kyc_review_due").value(today.plusYears(1).toString()))  // brought forward from 3 years
+                .andExpect(jsonPath("$.pending_change").value(org.hamcrest.Matchers.nullValue()));
+    }
+
+    @Test
+    void aCompanysOwnersChangeAndTheOldOnesAreKept() throws Exception {
+        Staff officer = newStaff(Role.CUSTOMER_SERVICE);
+        Staff compliance = newStaff(Role.COMPLIANCE);
+        Map<String, Object> c = company(List.of(owner("First Owner", "RW", "100", false)));
+        JsonNode opened = open(officer, c);
+        String id = opened.get("id").asText();
+        postAs(compliance, "/api/approvals/" + opened.get("approval_id").asText() + "/approve", Map.of()).andExpect(status().isOk());
+        Map<String, Object> changed = new HashMap<>(c);
+        changed.put("beneficial_owners", List.of(owner("First Owner", "RW", "50", false), owner("New Partner", "RW", "50", false)));
+        JsonNode asked = body(postAs(officer, "/api/customers/" + id + "/changes", change("Shares sold", changed))
+                .andExpect(status().isCreated()).andReturn());
+        postAs(compliance, "/api/approvals/" + asked.get("approval_id").asText() + "/approve", Map.of()).andExpect(status().isOk());
+        mvc.perform(get("/api/customers/" + id).with(as(officer))).andExpect(jsonPath("$.beneficial_owners.length()").value(2));
+        Integer kept = jdbc.queryForObject("SELECT count(*) FROM beneficial_owners WHERE customer_id = :id AND removed_at IS NOT NULL",
+                Map.of("id", UUID.fromString(id)), Integer.class);
+        assertThat(kept).isEqualTo(1);
+    }
 }

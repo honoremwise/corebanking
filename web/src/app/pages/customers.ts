@@ -2,9 +2,10 @@ import { Component, OnInit, computed, inject, input, signal } from '@angular/cor
 import { LowerCasePipe, TitleCasePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
-import { Api, Branch, Customer, CustomerInput, CustomerRow, OwnerInput, Risk, problem } from '../core/api';
+import { Observable } from 'rxjs';
+import { Api, Branch, Customer, CustomerInput, CustomerRow, FieldChange, OwnerInput, Risk, problem } from '../core/api';
 import { Session } from '../core/session';
-import { amount, message } from '../core/text';
+import { FIELD_NAMES, amount, message } from '../core/text';
 
 /** Rwanda's provinces and their districts, for addresses. */
 const DISTRICTS: Record<string, string[]> = {
@@ -131,25 +132,59 @@ function blankCustomer(type: 'INDIVIDUAL' | 'COMPANY', branch: string | null): C
   };
 }
 
+/** A customer's record as the form's fields. */
+function fromRecord(r: Customer): CustomerInput {
+  const t = (k: string) => (r[k] === null || r[k] === undefined ? '' : String(r[k]));
+  const d = (k: string) => (r[k] ? String(r[k]) : null);
+  return {
+    type: r.type, branch_id: null, first_name: t('first_name'), last_name: t('last_name'), other_names: t('other_names'),
+    date_of_birth: d('date_of_birth'), gender: t('gender'), nationality: t('nationality') || 'RW', id_type: t('id_type') || 'NATIONAL_ID',
+    id_number: t('id_number'), id_expiry: d('id_expiry'), occupation: t('occupation'), employer: t('employer'), legal_name: t('legal_name'),
+    trading_name: t('trading_name'), registration_number: t('registration_number'), tin: t('tin'), incorporation_date: d('incorporation_date'),
+    industry: t('industry'), phone: t('phone'), email: t('email'), country: t('country') || 'RW', province: t('province'),
+    district: t('district'), sector: t('sector'), cell: t('cell'), village: t('village'), street: t('street'),
+    source_of_funds: t('source_of_funds'), expected_monthly_turnover: t('expected_monthly_turnover'), pep: r.pep === true,
+    pep_details: t('pep_details'),
+    beneficial_owners: (r.beneficial_owners ?? []).map((o) => ({
+      full_name: o.full_name, nationality: o.nationality, id_type: o.id_type, id_number: o.id_number,
+      date_of_birth: o.date_of_birth ?? null, ownership_percent: String(Number(o.ownership_percent)), pep: o.pep === true,
+    })),
+  };
+}
+
 @Component({
   selector: 'cb-new-customer',
   imports: [FormsModule, RouterLink, LowerCasePipe],
   template: `
     <div class="page-head">
-      <div><h1>Open a customer</h1><p class="muted">Check the original documents. Compliance approves before the customer can be used.</p></div>
-      <a class="btn ghost" routerLink="/customers">Back to customers</a>
+      @if (id()) {
+        <div><h1>Change {{ editing() }}</h1><p class="muted">Change what the customer's documents show. Compliance approves before it applies.</p></div>
+        <a class="btn ghost" [routerLink]="['/customers', id()]">Back to the record</a>
+      } @else {
+        <div><h1>Open a customer</h1><p class="muted">Check the original documents. Compliance approves before the customer can be used.</p></div>
+        <a class="btn ghost" routerLink="/customers">Back to customers</a>
+      }
     </div>
-    @if (done(); as d) {
+    @if (sent()) {
+      <section class="sheet">
+        <p class="alert ok">Change sent to compliance. It applies when they approve it.</p>
+        <a class="btn" [routerLink]="['/customers', id()]">Back to the record</a>
+      </section>
+    } @else if (id() && !editing()) {
+      <p class="empty">Loading…</p>
+    } @else if (done(); as d) {
       <section class="sheet">
         <p class="alert ok">Customer <b class="ref">{{ d.number }}</b> saved, rated <b>{{ d.risk_rating | lowercase }} risk</b>. It now waits for compliance to approve.</p>
         <div class="row"><a class="btn" [routerLink]="['/customers', d.id]">Open the record</a>
           <button class="btn ghost" type="button" (click)="again()">Open another customer</button></div>
       </section>
     } @else {
+      @if (!id()) {
       <div class="seg" role="radiogroup" aria-label="Type of customer">
         <button type="button" role="radio" [attr.aria-checked]="c.type === 'INDIVIDUAL'" [class.on]="c.type === 'INDIVIDUAL'" (click)="setType('INDIVIDUAL')">Individual</button>
         <button type="button" role="radio" [attr.aria-checked]="c.type === 'COMPANY'" [class.on]="c.type === 'COMPANY'" (click)="setType('COMPANY')">Company</button>
       </div>
+      }
       <form (ngSubmit)="save()">
         @if (c.type === 'INDIVIDUAL') {
           <section class="sheet"><h2>Identity</h2>
@@ -216,16 +251,21 @@ function blankCustomer(type: 'INDIVIDUAL' | 'COMPANY', branch: string | null): C
           <div class="grid">
             <label class="wide-2">Source of funds<input name="funds" [(ngModel)]="c.source_of_funds" maxlength="200" required placeholder="Salary, business income, pension…"></label>
             <label>Expected monthly turnover (RWF)<input name="turnover" class="num" [(ngModel)]="c.expected_monthly_turnover" inputmode="decimal"></label>
-            <label>Branch<select name="branch" [(ngModel)]="c.branch_id"><option [ngValue]="null">Choose…</option>@for (b of branches(); track b.id) { <option [ngValue]="b.id">{{ b.code }} · {{ b.name }}</option> }</select></label>
+            @if (!id()) { <label>Branch<select name="branch" [(ngModel)]="c.branch_id"><option [ngValue]="null">Choose…</option>@for (b of branches(); track b.id) { <option [ngValue]="b.id">{{ b.code }} · {{ b.name }}</option> }</select></label> }
             <label class="check wide"><input type="checkbox" name="pep" [(ngModel)]="c.pep"> {{ c.type === 'COMPANY' ? 'The company is controlled by a politically exposed person' : 'Politically exposed person (PEP), or a close family member or associate of one' }}</label>
             @if (c.pep) { <label class="wide">What makes them politically exposed<input name="pepd" [(ngModel)]="c.pep_details" maxlength="300" required placeholder="Role, institution, since when"></label> }
           </div>
           <p class="muted small" style="margin:12px 0 0">The risk rating is worked out when you save: politically exposed persons are always high risk.</p>
         </section>
+        @if (id()) {
+          <section class="sheet"><h2>Why</h2>
+            <label>Reason for the change<input name="reason" [(ngModel)]="reason" maxlength="300" required placeholder="e.g. new national ID card, moved house, shares sold"></label>
+          </section>
+        }
         @if (error()) { <p class="alert error" role="alert">{{ error() }}@if (errorField()) { <span class="muted"> ({{ errorField() }})</span> }</p> }
         <div class="actions">
-          <a class="btn ghost" routerLink="/customers">Cancel</a>
-          <button class="btn" type="submit" [disabled]="busy()">Save and send to compliance</button>
+          <a class="btn ghost" [routerLink]="id() ? ['/customers', id()] : '/customers'">Cancel</a>
+          <button class="btn" type="submit" [disabled]="busy() || (!!id() && !reason.trim())">{{ id() ? 'Send the change to compliance' : 'Save and send to compliance' }}</button>
         </div>
       </form>
     }
@@ -234,6 +274,11 @@ function blankCustomer(type: 'INDIVIDUAL' | 'COMPANY', branch: string | null): C
 export class NewCustomerPage implements OnInit {
   private api = inject(Api);
   private session = inject(Session);
+  /** Set when changing an existing customer (route customers/:id/change). */
+  readonly id = input<string | undefined>(undefined);
+  readonly editing = signal<string | null>(null);
+  readonly sent = signal(false);
+  reason = '';
   readonly branches = signal<Branch[]>([]);
   readonly error = signal<string | null>(null);
   readonly errorField = signal<string | null>(null);
@@ -248,6 +293,13 @@ export class NewCustomerPage implements OnInit {
   ngOnInit(): void {
     this.c.branch_id = this.session.me()?.branch?.id ?? null;
     this.api.branches().subscribe((b) => this.branches.set(b.filter((x) => x.active)));
+    const id = this.id();
+    if (id) {
+      this.api.customer(id).subscribe({
+        next: (r) => { this.c = fromRecord(r); this.editing.set(`${r.display_name} (${r.number})`); },
+        error: (e) => this.error.set(message(problem(e).code)),
+      });
+    }
   }
 
   districts(): string[] {
@@ -286,8 +338,10 @@ export class NewCustomerPage implements OnInit {
     this.busy.set(true);
     this.error.set(null);
     this.errorField.set(null);
-    this.api.openCustomer(body).subscribe({
-      next: (r) => { this.busy.set(false); this.done.set(r); window.scrollTo(0, 0); },
+    const id = this.id();
+    const call: Observable<unknown> = id ? this.api.changeCustomer(id, this.reason.trim(), body) : this.api.openCustomer(body);
+    call.subscribe({
+      next: (r) => { this.busy.set(false); if (id) this.sent.set(true); else this.done.set(r as { id: string; number: string; risk_rating: Risk }); window.scrollTo(0, 0); },
       error: (e) => {
         this.busy.set(false);
         const p = problem(e);
@@ -319,6 +373,19 @@ export class NewCustomerPage implements OnInit {
           </div>
         </div>
       </div>
+      @if (c.pending_change; as pc) {
+        <section class="sheet">
+          <h2>A change is waiting for compliance</h2>
+          <p class="muted small">Asked by {{ pc.maker_name }} · {{ when(pc.created_at) }} · “{{ pc.reason }}”</p>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Field</th><th>Now</th><th>After the change</th></tr></thead>
+            <tbody>@for (ch of pc.changes; track ch.field) { <tr><td>{{ field(ch) }}</td><td>{{ ch.before }}</td><td><b>{{ ch.after }}</b></td></tr> }</tbody>
+          </table></div>
+          @if (canApprove()) { <p class="small" style="margin:10px 0 0"><a routerLink="/approvals">Go to approvals</a></p> }
+        </section>
+      } @else if (c.status === 'ACTIVE' && canChange()) {
+        <div class="actions" style="margin:-4px 0 12px"><a class="btn ghost" [routerLink]="['/customers', c.id, 'change']">Request a change</a></div>
+      }
       @if (c.status === 'PENDING') {
         <p class="alert warn">Waiting for compliance to approve. @if (canApprove()) { <a routerLink="/approvals">Go to approvals</a> }</p>
       }
@@ -383,7 +450,12 @@ export class CustomerPage implements OnInit {
   readonly customer = signal<Customer | null>(null);
   readonly error = signal<string | null>(null);
   readonly canApprove = computed(() => this.session.has('COMPLIANCE'));
+  readonly canChange = computed(() => this.session.has('CUSTOMER_SERVICE', 'BRANCH_MANAGER', 'COMPLIANCE'));
   readonly risk = riskClass;
+
+  field(ch: FieldChange): string {
+    return FIELD_NAMES[ch.field] ?? ch.field;
+  }
 
   ngOnInit(): void {
     this.api.customer(this.id()).subscribe({ next: (c) => this.customer.set(c), error: (e) => this.error.set(message(problem(e).code)) });

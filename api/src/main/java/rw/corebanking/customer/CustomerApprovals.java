@@ -37,4 +37,25 @@ public class CustomerApprovals {
             }
         };
     }
+
+    /** A change to an active customer's details: applied when someone in compliance, not who asked, approves. */
+    @Bean
+    public ApprovalHandler customerChange(ObjectProvider<CustomerService> customers) {
+        return new ApprovalHandler() {
+            @Override
+            public String kind() {
+                return CustomerService.CHANGE_KIND;
+            }
+
+            @Override
+            public Role checkerRole() {
+                return Role.COMPLIANCE;
+            }
+
+            @Override
+            public String apply(JsonNode payload, UUID makerId, StaffPrincipal checker) {
+                return customers.getObject().applyChange(payload);
+            }
+        };
+    }
 }

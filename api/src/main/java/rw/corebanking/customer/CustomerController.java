@@ -48,6 +48,19 @@ public class CustomerController {
         return customers.get(id);
     }
 
+    public record ChangeIn(String reason, CustomerService.CustomerIn customer) {}
+
+    /** A change to an active customer: applied when compliance approves (Approvals). */
+    @PostMapping("/{id}/changes")
+    @ResponseStatus(HttpStatus.CREATED)
+    @PreAuthorize("hasAnyRole('CUSTOMER_SERVICE', 'BRANCH_MANAGER', 'COMPLIANCE')")
+    public Map<String, Object> change(@PathVariable UUID id, @RequestBody ChangeIn data) {
+        if (data.customer() == null) {
+            throw rw.corebanking.common.ApiException.invalid("required", "customer");
+        }
+        return Map.of("approval_id", customers.requestChange(id, data.reason(), data.customer(), CurrentStaff.get()));
+    }
+
     /** Saved as PENDING; compliance approves it (Approvals). */
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)

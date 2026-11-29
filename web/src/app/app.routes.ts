@@ -22,6 +22,7 @@ export const routes: Routes = [
   { path: 'approvals', component: ApprovalsPage, canActivate: [signedIn] },
   { path: 'customers', component: CustomersPage, canActivate: [signedIn, onlyFor(...CUSTOMER_READERS)] },
   { path: 'customers/new', component: NewCustomerPage, canActivate: [signedIn, onlyFor('CUSTOMER_SERVICE', 'BRANCH_MANAGER', 'COMPLIANCE')] },
+  { path: 'customers/:id/change', component: NewCustomerPage, canActivate: [signedIn, onlyFor('CUSTOMER_SERVICE', 'BRANCH_MANAGER', 'COMPLIANCE')] },
   { path: 'customers/:id', component: CustomerPage, canActivate: [signedIn, onlyFor(...CUSTOMER_READERS)] },
   { path: 'journal', component: JournalPage, canActivate: [signedIn, onlyFor('FINANCE', 'AUDITOR')] },
   { path: 'journal/new', component: NewJournalPage, canActivate: [signedIn, onlyFor('FINANCE')] },

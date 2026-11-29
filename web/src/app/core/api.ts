@@ -68,7 +68,9 @@ export type Customer = Record<string, unknown> & {
   created_at: string; approved_at: string | null; kyc_review_due: string | null; rejection_reason: string | null;
   beneficial_owners: (OwnerInput & { ownership_percent: string })[];
   approval: { id: string; status: string; checker_name: string | null; decided_at: string | null; reason: string | null } | null;
+  pending_change: { id: string; maker_name: string; created_at: string; reason: string; changes: FieldChange[] } | null;
 };
+export interface FieldChange { field: string; before: string | null; after: string | null }
 export interface AuditLine { id: number; at: string; username: string | null; action: string; entity: string | null; entity_id: string | null; details: Record<string, unknown>; ip: string | null }
 
 /** The code and field of a refusal from the core, e.g. { code: 'not_balanced', field: 'lines' }. */
@@ -149,6 +151,9 @@ export class Api {
     return this.http.get<Page<CustomerRow>>('/api/customers', { params: params(f) });
   }
   customer(id: string): Observable<Customer> { return this.http.get<Customer>(`/api/customers/${id}`); }
+  changeCustomer(id: string, reason: string, customer: CustomerInput): Observable<{ approval_id: string }> {
+    return this.http.post<{ approval_id: string }>(`/api/customers/${id}/changes`, { reason, customer });
+  }
   openCustomer(c: CustomerInput): Observable<{ id: string; number: string; status: string; risk_rating: Risk; approval_id: string }> {
     return this.http.post<{ id: string; number: string; status: string; risk_rating: Risk; approval_id: string }>('/api/customers', c);
   }
