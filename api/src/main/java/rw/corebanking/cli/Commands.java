@@ -51,9 +51,12 @@ public class Commands {
     private final GlAccounts accounts;
     private final CustomerService customers;
     private final ApprovalService approvals;
+    private final rw.corebanking.account.AccountService accountService;
+    private final rw.corebanking.account.AccountLedger accountLedger;
 
     public Commands(StaffService staffService, StaffRepository staff, NamedParameterJdbcTemplate jdbc, LedgerService ledger,
-                    GlAccounts accounts, CustomerService customers, ApprovalService approvals) {
+                    GlAccounts accounts, CustomerService customers, ApprovalService approvals,
+                    rw.corebanking.account.AccountService accountService, rw.corebanking.account.AccountLedger accountLedger) {
         this.staffService = staffService;
         this.staff = staff;
         this.jdbc = jdbc;
@@ -61,6 +64,8 @@ public class Commands {
         this.accounts = accounts;
         this.customers = customers;
         this.approvals = approvals;
+        this.accountService = accountService;
+        this.accountLedger = accountLedger;
     }
 
     public int run(String[] args) {
@@ -103,7 +108,10 @@ public class Commands {
             new Object[] {"operations", "Diane Mukamana (operations, demo)", EnumSet.of(Role.OPERATIONS)},
             new Object[] {"auditor", "Jean Habimana (internal audit, demo)", EnumSet.of(Role.AUDITOR)},
             new Object[] {"customer.service", "Grace Ingabire (customer service, demo)", EnumSet.of(Role.CUSTOMER_SERVICE)},
-            new Object[] {"compliance", "Patrick Mugisha (compliance, demo)", EnumSet.of(Role.COMPLIANCE)});
+            new Object[] {"compliance", "Patrick Mugisha (compliance, demo)", EnumSet.of(Role.COMPLIANCE)},
+            new Object[] {"branch.manager", "Claude Habineza (branch manager, demo)", EnumSet.of(Role.BRANCH_MANAGER)},
+            new Object[] {"head.teller", "Solange Uwimana (head teller, demo)", EnumSet.of(Role.HEAD_TELLER)},
+            new Object[] {"teller", "Kevin Ndayishimiye (teller, demo)", EnumSet.of(Role.TELLER)});
 
     /** Made-up branches, staff and opening balances, for a demonstration. Run again, it adds what is missing. */
     @SuppressWarnings("unchecked")
@@ -142,6 +150,14 @@ public class Commands {
         if (opened > 0) {
             System.out.println("Demo customers: " + opened + " (some approved by compliance, some waiting).");
         }
+        int products = seedProducts();
+        if (products > 0) {
+            System.out.println("Demo products: " + products + " (current, savings, 12-month deposit) and their charges.");
+        }
+        int accounts = seedAccounts();
+        if (accounts > 0) {
+            System.out.println("Demo accounts: " + accounts + ", with opening deposits.");
+        }
         System.out.println("Demo bank ready.");
         return 0;
     }
@@ -175,6 +191,82 @@ public class Commands {
             for (Object[] d : days) {
                 n += jdbc.update("INSERT INTO calendar_days (day, kind, name) VALUES (:d, 'HOLIDAY', :name) ON CONFLICT DO NOTHING",
                         new MapSqlParameterSource().addValue("d", d[0]).addValue("name", d[1]));
+            }
+        }
+        return n;
+    }
+
+    /** Demo charges and products, as if set up and approved by finance. Only when there are no products yet. */
+    public int seedProducts() {
+        Integer existing = jdbc.queryForObject("SELECT count(*) FROM products", Map.of(), Integer.class);
+        if (existing == null || existing > 0) {
+            return 0;
+        }
+        Object[][] charges = {
+                {"TRF-FEE", "Transfer fee", "TRANSACTION", "TRANSFER_OUT", "500", "0", null, null},
+                {"WDL-FEE", "Cash withdrawal fee", "TRANSACTION", "WITHDRAWAL", "0", "0.5", "300", "5000"},
+                {"MAINT", "Monthly maintenance fee", "MONTHLY", null, "1000", "0", null, null}};
+        for (Object[] c : charges) {
+            jdbc.update("""
+                    INSERT INTO charges (id, code, name, kind, event, flat_amount, percent, min_amount, max_amount, income_gl_id)
+                    VALUES (:id, :code, :name, :kind, :event, :flat, :pct, :min, :max, (SELECT id FROM gl_accounts WHERE code = '4100'))
+                    """, new MapSqlParameterSource().addValue("id", UUID.randomUUID()).addValue("code", c[0]).addValue("name", c[1])
+                    .addValue("kind", c[2]).addValue("event", c[3]).addValue("flat", new BigDecimal((String) c[4])).addValue("pct", new BigDecimal((String) c[5]))
+                    .addValue("min", c[6] == null ? null : new BigDecimal((String) c[6])).addValue("max", c[7] == null ? null : new BigDecimal((String) c[7])));
+        }
+        Object[][] products = {
+                {"CUR-STD", "Standard current account", "CURRENT", "2010", null, "0", "MONTHLY", "0", "5000", 365, null, new String[] {"TRF-FEE", "WDL-FEE", "MAINT"}},
+                {"SAV-ORD", "Ordinary savings", "SAVINGS", "2020", "5010", "5", "MONTHLY", "5000", "5000", 365, null, new String[] {"WDL-FEE"}},
+                {"FD-12M", "12-month fixed deposit", "FIXED_DEPOSIT", "2030", "5010", "9", "AT_MATURITY", "0", "500000", null, 365, new String[] {}}};
+        for (Object[] p : products) {
+            UUID id = UUID.randomUUID();
+            jdbc.update("""
+                    INSERT INTO products (id, code, name, line, currency, balance_gl_id, interest_gl_id, interest_rate, capitalise, min_balance,
+                        min_opening, dormant_after_days, term_days)
+                    VALUES (:id, :code, :name, :line, 'RWF', (SELECT id FROM gl_accounts WHERE code = :bgl),
+                        (SELECT id FROM gl_accounts WHERE code = :igl), :rate, :cap, :minb, :mino, :dorm, :term)
+                    """, new MapSqlParameterSource().addValue("id", id).addValue("code", p[0]).addValue("name", p[1]).addValue("line", p[2])
+                    .addValue("bgl", p[3]).addValue("igl", p[4]).addValue("rate", new BigDecimal((String) p[5])).addValue("cap", p[6])
+                    .addValue("minb", new BigDecimal((String) p[7])).addValue("mino", new BigDecimal((String) p[8])).addValue("dorm", p[9]).addValue("term", p[10]));
+            for (String c : (String[]) p[11]) {
+                jdbc.update("INSERT INTO product_charges (product_id, charge_id) SELECT :p, id FROM charges WHERE code = :c",
+                        new MapSqlParameterSource().addValue("p", id).addValue("c", c));
+            }
+        }
+        return products.length;
+    }
+
+    /**
+     * A current and a savings account for each approved demo customer, opened by customer.service and approved by
+     * branch.manager, each with an opening deposit received through the National Bank account. Only once.
+     */
+    public int seedAccounts() {
+        Optional<Staff> officer = staff.byUsername("customer.service");
+        Optional<Staff> manager = staff.byUsername("branch.manager");
+        Integer existing = jdbc.queryForObject("SELECT count(*) FROM accounts", Map.of(), Integer.class);
+        Integer demoProducts = jdbc.queryForObject("SELECT count(*) FROM products WHERE code IN ('CUR-STD', 'SAV-ORD') AND status = 'ACTIVE'",
+                Map.of(), Integer.class);
+        if (officer.isEmpty() || manager.isEmpty() || existing == null || existing > 0 || demoProducts == null || demoProducts < 2) {
+            return 0;
+        }
+        List<UUID> customerIds = jdbc.query("SELECT id FROM customers WHERE status = 'ACTIVE' AND created_by = :o ORDER BY number",
+                Map.of("o", officer.get().id()), (rs, i) -> rs.getObject(1, UUID.class));
+        UUID bnr = accounts.byCode("1100").orElseThrow().id();
+        String[] deposits = {"2500000", "850000", "12000000", "4200000", "300000"};
+        int n = 0;
+        for (int i = 0; i < customerIds.size(); i++) {
+            for (String product : List.of("CUR-STD", "SAV-ORD")) {
+                Map<String, Object> opened = accountService.open(new rw.corebanking.account.AccountService.OpenIn(customerIds.get(i), product, null,
+                        null, null, null, null), officer.get().principal());
+                approvals.approve((UUID) opened.get("approval_id"), manager.get().principal());
+                UUID account = (UUID) opened.get("id");
+                BigDecimal amount = new BigDecimal(deposits[(i + n) % deposits.length]);
+                UUID branch = jdbc.queryForObject("SELECT branch_id FROM accounts WHERE id = :id", Map.of("id", account), UUID.class);
+                accountLedger.book(new rw.corebanking.account.AccountLedger.Booking("Opening deposit (made up, demo)", "TRF", "TRANSFER", null,
+                        branch, officer.get().id(), manager.get().id(), null,
+                        List.of(rw.corebanking.account.AccountLedger.Leg.credit(account, amount, null)),
+                        List.of(new rw.corebanking.account.AccountLedger.GlLeg(bnr, amount, null, null)), true, null));
+                n++;
             }
         }
         return n;

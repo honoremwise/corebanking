@@ -111,7 +111,8 @@ export class ApprovalsPage implements OnInit {
     return ({ MANUAL_JOURNAL: 'Manual journal', REVERSAL: 'Reversal', CUSTOMER_ONBOARDING: 'New customer', CUSTOMER_CHANGE: 'Customer change', CALENDAR_SETTINGS: 'Calendar settings', CALENDAR_DAY: 'Calendar day', BUSINESS_DATE_AHEAD: 'Close of business ahead of the system date',
       PRODUCT_SETUP: 'Product', CHARGE_SETUP: 'Charge', ACCOUNT_OPENING: 'Account opening', ACCOUNT_OPENING_HIGH_RISK: 'Account opening (high-risk customer)',
       TRANSFER: 'Transfer above the limit', HOLD_RELEASE: 'Hold release', ACCOUNT_RESTRICTION: 'Posting restriction',
-      ACCOUNT_REACTIVATION: 'Reactivation of a dormant account', ACCOUNT_CLOSURE: 'Account closure', ACCOUNT_REVERSAL: 'Reversal of an account movement' } as Record<string, string>)[kind] ?? kind;
+      ACCOUNT_REACTIVATION: 'Reactivation of a dormant account', ACCOUNT_CLOSURE: 'Account closure', ACCOUNT_REVERSAL: 'Reversal of an account movement',
+      VAULT_CASH: 'Vault cash', TILL_OPEN: 'Till opening', TILL_CLOSE: 'Till closing', CASH_ABOVE_LIMIT: 'Cash above the limit' } as Record<string, string>)[kind] ?? kind;
   }
 
   changes(a: Approval): FieldChange[] {

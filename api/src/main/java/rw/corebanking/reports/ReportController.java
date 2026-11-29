@@ -70,4 +70,93 @@ public class ReportController {
         out.put("totals", byCurrency);
         return out;
     }
+
+    /**
+     * Balance sheet at a business date: assets against liabilities and equity, with the profit not yet closed to
+     * retained earnings shown in equity (so the two sides agree).
+     */
+    @GetMapping("/balance-sheet")
+    @PreAuthorize("hasAnyRole('FINANCE', 'AUDITOR')")
+    public Map<String, Object> balanceSheet(@RequestParam(required = false) LocalDate date) {
+        LocalDate asOf = date == null ? days.current().date() : date;
+        List<Map<String, Object>> rows = jdbc.queryForList("""
+                SELECT a.code, a.name, a.type, coalesce(sum(CASE WHEN a.type IN ('ASSET', 'EXPENSE') THEN l.debit - l.credit ELSE l.credit - l.debit END), 0) AS balance
+                FROM gl_accounts a LEFT JOIN journal_lines l ON l.gl_account_id = a.id
+                     AND l.entry_id IN (SELECT id FROM journal_entries WHERE business_date <= :d)
+                WHERE a.postable GROUP BY a.id ORDER BY a.code
+                """, Map.of("d", asOf));
+        Map<String, BigDecimal> totals = new LinkedHashMap<>();
+        for (Map<String, Object> r : rows) {
+            totals.merge((String) r.get("type"), (BigDecimal) r.get("balance"), BigDecimal::add);
+        }
+        BigDecimal profit = totals.getOrDefault("INCOME", BigDecimal.ZERO).subtract(totals.getOrDefault("EXPENSE", BigDecimal.ZERO));
+        BigDecimal assets = totals.getOrDefault("ASSET", BigDecimal.ZERO);
+        BigDecimal liabilities = totals.getOrDefault("LIABILITY", BigDecimal.ZERO);
+        BigDecimal equity = totals.getOrDefault("EQUITY", BigDecimal.ZERO).add(profit);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("as_of", asOf);
+        out.put("assets", rows.stream().filter(r -> "ASSET".equals(r.get("type"))).toList());
+        out.put("liabilities", rows.stream().filter(r -> "LIABILITY".equals(r.get("type"))).toList());
+        out.put("equity", rows.stream().filter(r -> "EQUITY".equals(r.get("type"))).toList());
+        out.put("profit_for_the_period", profit);
+        out.put("total_assets", assets);
+        out.put("total_liabilities", liabilities);
+        out.put("total_equity", equity);
+        out.put("balanced", assets.compareTo(liabilities.add(equity)) == 0);
+        return out;
+    }
+
+    /** Income and expenses booked between two business dates. */
+    @GetMapping("/income-statement")
+    @PreAuthorize("hasAnyRole('FINANCE', 'AUDITOR')")
+    public Map<String, Object> incomeStatement(@RequestParam(required = false) LocalDate from, @RequestParam(required = false) LocalDate to) {
+        LocalDate t = to == null ? days.current().date() : to;
+        LocalDate f = from == null ? t.withDayOfYear(1) : from;
+        List<Map<String, Object>> rows = jdbc.queryForList("""
+                SELECT a.code, a.name, a.type, coalesce(sum(CASE WHEN a.type = 'EXPENSE' THEN l.debit - l.credit ELSE l.credit - l.debit END), 0) AS amount
+                FROM gl_accounts a LEFT JOIN journal_lines l ON l.gl_account_id = a.id
+                     AND l.entry_id IN (SELECT id FROM journal_entries WHERE business_date BETWEEN :f AND :t)
+                WHERE a.postable AND a.type IN ('INCOME', 'EXPENSE') GROUP BY a.id ORDER BY a.code
+                """, Map.of("f", f, "t", t));
+        BigDecimal income = rows.stream().filter(r -> "INCOME".equals(r.get("type"))).map(r -> (BigDecimal) r.get("amount")).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal expenses = rows.stream().filter(r -> "EXPENSE".equals(r.get("type"))).map(r -> (BigDecimal) r.get("amount")).reduce(BigDecimal.ZERO, BigDecimal::add);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("from", f);
+        out.put("to", t);
+        out.put("income", rows.stream().filter(r -> "INCOME".equals(r.get("type"))).toList());
+        out.put("expenses", rows.stream().filter(r -> "EXPENSE".equals(r.get("type"))).toList());
+        out.put("total_income", income);
+        out.put("total_expenses", expenses);
+        out.put("profit", income.subtract(expenses));
+        return out;
+    }
+
+    /**
+     * The proof that sub-ledgers and the GL agree: each GL account behind a product against the sum of its accounts'
+     * balances, and the cash GLs (1010 vaults, 1020 tills) against the vaults and tills.
+     */
+    @GetMapping("/reconciliation")
+    @PreAuthorize("hasAnyRole('FINANCE', 'AUDITOR')")
+    public List<Map<String, Object>> reconciliation() {
+        List<Map<String, Object>> rows = new java.util.ArrayList<>(jdbc.queryForList("""
+                SELECT g.code, g.name, 'Customer accounts' AS what,
+                       coalesce((SELECT sum(l.credit - l.debit) FROM journal_lines l WHERE l.gl_account_id = g.id), 0) AS gl,
+                       coalesce((SELECT sum(a.balance) FROM accounts a JOIN products p ON p.id = a.product_id WHERE p.balance_gl_id = g.id), 0) AS sub_ledger
+                FROM gl_accounts g WHERE g.id IN (SELECT balance_gl_id FROM products) ORDER BY g.code
+                """, Map.of()));
+        rows.addAll(jdbc.queryForList("""
+                SELECT g.code, g.name, CASE g.code WHEN '1010' THEN 'Branch vaults' ELSE 'Tellers'' tills' END AS what,
+                       coalesce((SELECT sum(l.debit - l.credit) FROM journal_lines l WHERE l.gl_account_id = g.id), 0) AS gl,
+                       CASE g.code WHEN '1010' THEN coalesce((SELECT sum(balance) FROM vaults), 0)
+                                   ELSE coalesce((SELECT sum(balance) FROM tills WHERE status <> 'CLOSED'), 0) END AS sub_ledger
+                FROM gl_accounts g WHERE g.code IN ('1010', '1020') ORDER BY g.code
+                """, Map.of()));
+        for (Map<String, Object> r : rows) {
+            BigDecimal gl = (BigDecimal) r.get("gl");
+            BigDecimal sub = (BigDecimal) r.get("sub_ledger");
+            r.put("difference", gl.subtract(sub));
+            r.put("agrees", gl.compareTo(sub) == 0);
+        }
+        return rows;
+    }
 }
