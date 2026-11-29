@@ -70,7 +70,21 @@ public class LedgerService {
 
     @Transactional
     public Entry post(Posting p) {
-        LocalDate businessDate = days.openForPosting();
+        return postOn(p, days.openForPosting());
+    }
+
+    /** For close-of-business jobs: booked on the day being closed (its status is CLOSING). */
+    @Transactional
+    public Entry postDuringClose(Posting p, LocalDate closing) {
+        Integer closingNow = jdbc.queryForObject("SELECT count(*) FROM business_dates WHERE business_date = :d AND status = 'CLOSING'",
+                Map.of("d", closing), Integer.class);
+        if (closingNow == null || closingNow == 0) {
+            throw new IllegalStateException("Close of business is not running for " + closing);
+        }
+        return postOn(p, closing);
+    }
+
+    private Entry postOn(Posting p, LocalDate businessDate) {
         Map<UUID, GlAccount> used = validate(p, true);
         LocalDate valueDate = valueDate(p, businessDate);
         Long seq = jdbc.queryForObject("SELECT nextval('journal_ref_seq')", Map.of(), Long.class);
@@ -120,6 +134,11 @@ public class LedgerService {
         }
         if (original.reversedBy() != null) {
             throw ApiException.conflict("already_reversed");
+        }
+        Integer onAccounts = jdbc.queryForObject("SELECT count(*) FROM account_entries WHERE journal_id = :id",
+                Map.of("id", original.id()), Integer.class);
+        if (onAccounts != null && onAccounts > 0) {
+            throw ApiException.conflict("use_account_reversal");  // customers' balances must move with it
         }
         return original;
     }
