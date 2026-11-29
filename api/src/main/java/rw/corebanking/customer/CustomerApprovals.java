@@ -2,6 +2,7 @@ package rw.corebanking.customer;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import rw.corebanking.approval.ApprovalHandler;
@@ -13,7 +14,7 @@ import rw.corebanking.security.StaffPrincipal;
 public class CustomerApprovals {
 
     @Bean
-    public ApprovalHandler customerOnboarding(CustomerService customers) {
+    public ApprovalHandler customerOnboarding(ObjectProvider<CustomerService> customers) {  // looked up when used: it needs approvals
         return new ApprovalHandler() {
             @Override
             public String kind() {
@@ -27,12 +28,12 @@ public class CustomerApprovals {
 
             @Override
             public String apply(JsonNode payload, UUID makerId, StaffPrincipal checker) {
-                return customers.approve(UUID.fromString(payload.get("customer_id").asText()), checker);
+                return customers.getObject().approve(UUID.fromString(payload.get("customer_id").asText()), checker);
             }
 
             @Override
             public void rejected(JsonNode payload, String reason, boolean withdrawn) {
-                customers.rejected(UUID.fromString(payload.get("customer_id").asText()), reason, withdrawn);
+                customers.getObject().rejected(UUID.fromString(payload.get("customer_id").asText()), reason, withdrawn);
             }
         };
     }
