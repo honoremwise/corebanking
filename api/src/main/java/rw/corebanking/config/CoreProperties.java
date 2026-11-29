@@ -11,6 +11,8 @@ public record CoreProperties(
         String baseCurrency,
         boolean secureCookies,
         boolean allowOwnerLogin,
+        String publicUrl,
+        String mailFrom,
         Posting posting,
         Login login) {
 

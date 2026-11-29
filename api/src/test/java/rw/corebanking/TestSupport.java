@@ -5,6 +5,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import org.springframework.boot.autoconfigure.flyway.FlywayMigrationStrategy;
+import org.springframework.mail.SimpleMailMessage;
+import org.springframework.mail.javamail.JavaMailSenderImpl;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
@@ -50,5 +54,20 @@ public class TestSupport {
             flyway.clean();
             flyway.migrate();
         };
+    }
+
+    /** Keeps the messages the core would have emailed, so tests can read them. */
+    public static class RecordingMailSender extends JavaMailSenderImpl {
+        public final List<SimpleMailMessage> sent = new CopyOnWriteArrayList<>();
+
+        @Override
+        public void send(SimpleMailMessage... messages) {
+            sent.addAll(List.of(messages));
+        }
+    }
+
+    @Bean
+    public RecordingMailSender mailSender() {
+        return new RecordingMailSender();
     }
 }

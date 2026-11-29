@@ -5,7 +5,7 @@ import { Api, AuthState, problem } from '../core/api';
 import { Session } from '../core/session';
 import { message } from '../core/text';
 
-type Step = 'password' | 'change_password' | 'mfa_setup' | 'mfa';
+type Step = 'password' | 'change_password' | 'mfa_setup' | 'mfa' | 'forgot' | 'forgot_sent';
 
 /** Password, then (first time) a new password and an authenticator app, then the app's six-digit code. */
 @Component({
@@ -32,7 +32,26 @@ type Step = 'password' | 'change_password' | 'mfa_setup' | 'mfa';
                 </label>
                 <button class="btn" type="submit" [disabled]="busy() || !username || !password">Continue</button>
               </form>
-              <p class="note">Bank staff only. Every sign-in is recorded.<br>Forgot your password? <b>Ask an administrator.</b></p>
+              <p class="note">Bank staff only. Every sign-in is recorded.<br>
+                <button class="linkish" type="button" (click)="startForgot()">Forgot your password?</button></p>
+            }
+            @case ('forgot') {
+              <h1>Reset your password</h1>
+              <p class="lead">Type your username. We will email a link to the address on your staff record.</p>
+              @if (error()) { <p class="alert error" role="alert">{{ error() }}</p> }
+              <form (ngSubmit)="forgot()">
+                <label>Username
+                  <div class="field"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg><input name="forgot-username" [(ngModel)]="username" autocomplete="username" placeholder="firstname.lastname" required autofocus></div>
+                </label>
+                <button class="btn" type="submit" [disabled]="busy() || !username.trim()">Email me a link</button>
+              </form>
+              <p class="note"><button class="linkish" type="button" (click)="backToSignIn()">Back to sign in</button></p>
+            }
+            @case ('forgot_sent') {
+              <h1>Check your email</h1>
+              <p class="lead">If <b>{{ username.trim() }}</b> has an email address on file, a link to reset the password is on its way. It works once, for 30 minutes.</p>
+              <p class="lead">No email? Ask an administrator to check your address, or to reset your password.</p>
+              <button class="btn" type="button" (click)="backToSignIn()">Back to sign in</button>
             }
             @case ('change_password') {
               <h1>Choose your password</h1>
@@ -101,6 +120,26 @@ export class SignInPage implements OnInit {
 
   login(): void {
     this.run(this.api.login(this.username.trim(), this.password), () => { this.password = ''; });
+  }
+
+  startForgot(): void {
+    this.error.set(null);
+    this.password = '';
+    this.step.set('forgot');
+  }
+
+  forgot(): void {
+    this.busy.set(true);
+    this.error.set(null);
+    this.api.forgot(this.username.trim()).subscribe({
+      next: () => { this.busy.set(false); this.step.set('forgot_sent'); },
+      error: (e) => { this.busy.set(false); this.error.set(message(problem(e).code)); },
+    });
+  }
+
+  backToSignIn(): void {
+    this.error.set(null);
+    this.step.set('password');
   }
 
   changePassword(): void {

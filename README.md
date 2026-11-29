@@ -37,6 +37,10 @@ Needs Docker. From this folder:
 5. Open http://localhost:8088 and sign in. The first time, scan the code with an authenticator app
    (Google Authenticator, Microsoft Authenticator, Authy...).
 
+Forgotten password: "Forgot your password?" on the sign-in page emails a link that works once, for 30 minutes,
+to the address on the staff record. The demo sends every email to Mailpit: read them at http://localhost:8025.
+The new password still needs the authenticator code to sign in.
+
 Demo staff (after step 4): `finance.maker` and `finance.checker` (one requests a journal, the other approves it),
 `operations` (closes the business day), `auditor` (reads everything).
 

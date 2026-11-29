@@ -71,6 +71,8 @@ export class Api {
   changePassword(newPassword: string): Observable<AuthState> { return this.http.post<AuthState>('/api/auth/password', { new_password: newPassword }); }
   mfaSetup(): Observable<{ secret: string; uri: string }> { return this.http.get<{ secret: string; uri: string }>('/api/auth/mfa/setup'); }
   mfa(code: string): Observable<AuthState> { return this.http.post<AuthState>('/api/auth/mfa', { code }); }
+  forgot(username: string): Observable<{ sent: boolean }> { return this.http.post<{ sent: boolean }>('/api/auth/forgot', { username }); }
+  resetPassword(token: string, newPassword: string): Observable<{ done: boolean }> { return this.http.post<{ done: boolean }>('/api/auth/reset', { token, new_password: newPassword }); }
   logout(): Observable<AuthState> { return this.http.post<AuthState>('/api/auth/logout', {}); }
   me(): Observable<Me> { return this.http.get<Me>('/api/me'); }
 

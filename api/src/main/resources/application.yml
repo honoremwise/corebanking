@@ -26,6 +26,13 @@ spring:
       enabled: false
   main:
     banner-mode: off
+  # Email is sent only when SPRING_MAIL_HOST is set (Mailpit in the demo; the bank's mail server in production,
+  # with SPRING_MAIL_USERNAME, SPRING_MAIL_PASSWORD and STARTTLS).
+  mail:
+    properties:
+      mail.smtp.connectiontimeout: 5000
+      mail.smtp.timeout: 5000
+      mail.smtp.writetimeout: 5000
 
 server:
   port: 8080
@@ -58,6 +65,9 @@ corebanking:
   time-zone: ${CORE_TIME_ZONE:Africa/Kigali}
   base-currency: ${CORE_BASE_CURRENCY:RWF}
   secure-cookies: ${CORE_SECURE_COOKIES:true}
+  # Where staff open the back office: links in emails point here (never taken from the request).
+  public-url: ${CORE_PUBLIC_URL:http://localhost:8088}
+  mail-from: ${CORE_MAIL_FROM:Nezal Corebanking <no-reply@corebanking.local>}
   # Only for development: let the server start while signed in to the database as the owner of the tables.
   allow-owner-login: ${CORE_ALLOW_OWNER_LOGIN:false}
   posting:

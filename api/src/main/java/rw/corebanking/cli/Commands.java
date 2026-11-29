@@ -105,9 +105,12 @@ public class Commands {
         String password = missing ? password("One password for the demo staff (12 characters or more): ") : null;
         for (Object[] d : DEMO_STAFF) {
             if (staff.byUsername((String) d[0]).isEmpty()) {
-                staffService.create((String) d[0], (String) d[1], null, branches.get("HQ"), (Set<Role>) d[2], password, false, "seed-demo");
+                staffService.create((String) d[0], (String) d[1], d[0] + "@demo-bank.rw", branches.get("HQ"), (Set<Role>) d[2], password, false, "seed-demo");
                 System.out.println("Demo staff: " + d[0]);
             }
+            // Made-up addresses, so "Forgot your password?" can be tried (the demo sends email to Mailpit).
+            jdbc.update("UPDATE staff SET email = :email WHERE username = :u AND email IS NULL",
+                    new MapSqlParameterSource().addValue("u", d[0]).addValue("email", d[0] + "@demo-bank.rw"));
         }
         Integer entries = jdbc.queryForObject("SELECT count(*) FROM journal_entries", Map.of(), Integer.class);
         if (entries != null && entries == 0) {

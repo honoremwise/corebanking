@@ -57,14 +57,19 @@ export class App implements OnInit {
   readonly session = inject(Session);
   private api = inject(Api);
   private router = inject(Router);
-  readonly bare = signal(location.pathname.startsWith('/sign-in'));
+  readonly bare = signal(App.isBare(location.pathname));
   readonly pending = signal(0);
 
   ngOnInit(): void {
     this.router.events.pipe(filter((e) => e instanceof NavigationEnd)).subscribe((e) => {
-      this.bare.set((e as NavigationEnd).urlAfterRedirects.startsWith('/sign-in'));
+      this.bare.set(App.isBare((e as NavigationEnd).urlAfterRedirects));
       if (!this.bare() && this.session.me()) this.countPending();
     });
+  }
+
+  /** Pages shown without the back office frame: signing in and resetting a password. */
+  static isBare(url: string): boolean {
+    return url.startsWith('/sign-in') || url.startsWith('/reset-password');
   }
 
   countPending(): void {

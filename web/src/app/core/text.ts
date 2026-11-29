@@ -9,6 +9,7 @@ const MESSAGES: Record<string, string> = {
   password_too_simple: 'Use more different characters.',
   password_unchanged: 'Choose a password different from the one-time password.',
   passwords_differ: 'The two passwords are not the same.',
+  reset_link_invalid: 'This link has expired or was already used. Ask for a new one.',
   forbidden: 'Your role does not allow this.',
   offline: 'Nezal Corebanking cannot be reached. Check your connection and try again.',
   conflict: 'This conflicts with something already recorded.',
