@@ -166,6 +166,18 @@ public class StaffService {
         return staff.byId(id).orElseThrow();
     }
 
+    /**
+     * Separation of duties: whoever manages access (ADMIN) or checks everyone's work (AUDITOR) holds no other role, so
+     * an administrator never also moves money and an auditor never audits their own work.
+     */
+    static void checkRoles(Set<Role> roles) {
+        for (Role alone : EnumSet.of(Role.ADMIN, Role.AUDITOR)) {
+            if (roles.contains(alone) && roles.size() > 1) {
+                throw ApiException.invalid("role_conflict", "roles");
+            }
+        }
+    }
+
     private void checkBranch(UUID branchId) {
         if (branchId != null) {
             Integer found = jdbc.queryForObject("SELECT count(*) FROM branches WHERE id = :id AND active", Map.of("id", branchId), Integer.class);
