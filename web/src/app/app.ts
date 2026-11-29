@@ -1,0 +1,78 @@
+import { Component, OnInit, inject, signal } from '@angular/core';
+import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { filter } from 'rxjs';
+import { Api } from './core/api';
+import { Session } from './core/session';
+import { ROLE_NAMES } from './core/text';
+
+@Component({
+  selector: 'cb-root',
+  imports: [RouterOutlet, RouterLink, RouterLinkActive],
+  template: `
+    @if (bare()) {
+      <router-outlet />
+    } @else if (session.me(); as me) {
+      <div class="shell">
+        <nav class="side" aria-label="Main">
+          <div class="bank">{{ me.bank_name }}<small>{{ me.branch ? me.branch.name : 'All branches' }}</small></div>
+          <a routerLink="/" routerLinkActive="on" [routerLinkActiveOptions]="{ exact: true }">Home</a>
+          <a routerLink="/approvals" routerLinkActive="on">Approvals @if (pending()) { <span class="count">{{ pending() }}</span> }</a>
+          @if (session.has('FINANCE', 'AUDITOR')) {
+            <p class="group">General ledger</p>
+            <a routerLink="/journal" routerLinkActive="on">Journal</a>
+            <a routerLink="/trial-balance" routerLinkActive="on">Trial balance</a>
+          }
+          <a routerLink="/chart" routerLinkActive="on">Chart of accounts</a>
+          @if (session.has('ADMIN', 'AUDITOR')) {
+            <p class="group">Administration</p>
+            @if (session.has('ADMIN')) {
+              <a routerLink="/staff" routerLinkActive="on">Staff</a>
+              <a routerLink="/branches" routerLinkActive="on">Branches</a>
+            }
+            <a routerLink="/audit" routerLinkActive="on">Audit log</a>
+          }
+          <div class="me">
+            <strong>{{ me.full_name }}</strong>
+            {{ roleNames(me.roles) }}
+            <br><button type="button" (click)="signOut()">Sign out</button>
+          </div>
+        </nav>
+        <div>
+          <header class="top">
+            <span class="day">Business date <b>{{ me.business_date.date }}</b>
+              @if (me.business_date.status !== 'OPEN') { <span class="tag warn">End of day running</span> }</span>
+          </header>
+          <main><router-outlet /></main>
+        </div>
+      </div>
+    } @else {
+      <router-outlet />
+    }
+  `,
+})
+export class App implements OnInit {
+  readonly session = inject(Session);
+  private api = inject(Api);
+  private router = inject(Router);
+  readonly bare = signal(location.pathname.startsWith('/sign-in'));
+  readonly pending = signal(0);
+
+  ngOnInit(): void {
+    this.router.events.pipe(filter((e) => e instanceof NavigationEnd)).subscribe((e) => {
+      this.bare.set((e as NavigationEnd).urlAfterRedirects.startsWith('/sign-in'));
+      if (!this.bare() && this.session.me()) this.countPending();
+    });
+  }
+
+  countPending(): void {
+    this.api.approvals('PENDING').subscribe({ next: (list) => this.pending.set(list.filter((a) => a.can_decide).length), error: () => undefined });
+  }
+
+  roleNames(roles: string[]): string {
+    return roles.map((r) => ROLE_NAMES[r] ?? r).join(', ') || 'No role yet';
+  }
+
+  signOut(): void {
+    this.api.logout().subscribe({ complete: () => { this.session.me.set(null); location.assign('/sign-in'); } });
+  }
+}

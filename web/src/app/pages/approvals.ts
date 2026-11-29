@@ -1,0 +1,121 @@
+import { Component, OnInit, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
+import { Api, Approval, problem } from '../core/api';
+import { amount, message } from '../core/text';
+
+interface StoredLine { gl_code: string; debit: string | null; credit: string | null; narrative: string | null }
+
+/** Maker-checker: requests from others, to approve or reject with a reason; your own, to withdraw. */
+@Component({
+  selector: 'cb-approvals',
+  imports: [FormsModule, RouterLink],
+  template: `
+    <div class="page-head">
+      <div><h1>Approvals</h1><p class="muted">A second person approves every manual journal and reversal before it is posted.</p></div>
+      <select [(ngModel)]="status" (ngModelChange)="load()" aria-label="Show">
+        <option value="PENDING">Waiting</option><option value="APPROVED">Approved</option>
+        <option value="REJECTED">Rejected</option><option value="CANCELLED">Withdrawn</option><option value="">All</option>
+      </select>
+    </div>
+    @if (error()) { <p class="alert error">{{ error() }}</p> }
+    @for (a of list(); track a.id) {
+      <section class="sheet">
+        <div class="page-head" style="margin-bottom:8px">
+          <div>
+            <h2 style="margin:0">{{ a.summary }}</h2>
+            <p class="muted small">{{ kindName(a.kind) }} · asked by {{ a.maker_name }} · {{ a.created_at.slice(0, 16).replace('T', ' ') }}</p>
+          </div>
+          <span class="tag" [class.good]="a.status === 'APPROVED'" [class.bad]="a.status === 'REJECTED'" [class.warn]="a.status === 'PENDING'">{{ statusName(a.status) }}</span>
+        </div>
+        @if (a.kind === 'MANUAL_JOURNAL') {
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Account</th><th>Line</th><th class="num">Debit</th><th class="num">Credit</th></tr></thead>
+              <tbody>
+                @for (l of lines(a); track $index) {
+                  <tr><td class="ref">{{ l.gl_code }}</td><td>{{ l.narrative || '' }}</td>
+                    <td class="num">{{ fmt(l.debit) }}</td><td class="num">{{ fmt(l.credit) }}</td></tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+        @if (a.result_ref) { <p class="small" style="margin-top:10px">Posted as <a class="ref" [routerLink]="['/journal', a.result_ref]">{{ a.result_ref }}</a> · approved by {{ a.checker_name }}</p> }
+        @if (a.reason) { <p class="small" style="margin-top:10px">{{ a.status === 'CANCELLED' ? 'Withdrawn' : 'Rejected by ' + a.checker_name }}: {{ a.reason }}</p> }
+        @if (a.status === 'PENDING') {
+          <div class="actions">
+            @if (a.can_decide) {
+              @if (rejecting() === a.id) {
+                <input [(ngModel)]="reason" name="reason" placeholder="Reason for rejecting" aria-label="Reason for rejecting" maxlength="300" style="flex:1;min-width:220px">
+                <button class="btn danger" type="button" (click)="reject(a)" [disabled]="busy() || !reason.trim()">Reject</button>
+                <button class="btn ghost" type="button" (click)="rejecting.set(null)">Cancel</button>
+              } @else {
+                <button class="btn ghost" type="button" (click)="rejecting.set(a.id); reason = ''">Reject…</button>
+                <button class="btn" type="button" (click)="approve(a)" [disabled]="busy()">Approve and post</button>
+              }
+            } @else if (a.mine) {
+              <span class="muted small">Waiting for another officer.</span>
+              <button class="btn ghost" type="button" (click)="withdraw(a)" [disabled]="busy()">Withdraw</button>
+            } @else {
+              <span class="muted small">Your role cannot approve this.</span>
+            }
+          </div>
+        }
+      </section>
+    } @empty {
+      <p class="empty">Nothing here.</p>
+    }
+  `,
+})
+export class ApprovalsPage implements OnInit {
+  private api = inject(Api);
+  readonly list = signal<Approval[]>([]);
+  readonly error = signal<string | null>(null);
+  readonly busy = signal(false);
+  readonly rejecting = signal<string | null>(null);
+  status = 'PENDING';
+  reason = '';
+  readonly fmt = amount;
+
+  ngOnInit(): void {
+    this.load();
+  }
+
+  load(): void {
+    this.api.approvals(this.status || undefined).subscribe({ next: (l) => this.list.set(l), error: (e) => this.error.set(message(problem(e).code)) });
+  }
+
+  lines(a: Approval): StoredLine[] {
+    return (a.payload['lines'] as StoredLine[] | undefined) ?? [];
+  }
+
+  kindName(kind: string): string {
+    return ({ MANUAL_JOURNAL: 'Manual journal', REVERSAL: 'Reversal' } as Record<string, string>)[kind] ?? kind;
+  }
+
+  statusName(status: string): string {
+    return ({ PENDING: 'Waiting', APPROVED: 'Approved', REJECTED: 'Rejected', CANCELLED: 'Withdrawn' } as Record<string, string>)[status] ?? status;
+  }
+
+  approve(a: Approval): void {
+    this.act(this.api.approve(a.id));
+  }
+
+  reject(a: Approval): void {
+    this.act(this.api.reject(a.id, this.reason.trim()));
+  }
+
+  withdraw(a: Approval): void {
+    this.act(this.api.reject(a.id, null));
+  }
+
+  private act(call: ReturnType<Api['approve']>): void {
+    this.busy.set(true);
+    this.error.set(null);
+    call.subscribe({
+      next: () => { this.busy.set(false); this.rejecting.set(null); this.load(); },
+      error: (e) => { this.busy.set(false); this.error.set(message(problem(e).code)); },
+    });
+  }
+}

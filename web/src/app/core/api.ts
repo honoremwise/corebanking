@@ -1,0 +1,138 @@
+import { HttpClient, HttpErrorResponse, HttpInterceptorFn, HttpParams } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import { Observable, catchError, throwError } from 'rxjs';
+
+export type Role = 'ADMIN' | 'FINANCE' | 'OPERATIONS' | 'AUDITOR' | 'COMPLIANCE' | 'TELLER' | 'HEAD_TELLER'
+  | 'BRANCH_MANAGER' | 'CREDIT_OFFICER' | 'CREDIT_MANAGER';
+export const ROLES: Role[] = ['ADMIN', 'FINANCE', 'OPERATIONS', 'AUDITOR', 'COMPLIANCE', 'TELLER', 'HEAD_TELLER',
+  'BRANCH_MANAGER', 'CREDIT_OFFICER', 'CREDIT_MANAGER'];
+
+export interface AuthState { signed_in: boolean; next: 'change_password' | 'mfa_setup' | 'mfa' | null }
+export interface BusinessDay { date: string; status: 'OPEN' | 'CLOSING' | 'CLOSED' }
+export interface Me {
+  id: string; username: string; full_name: string; roles: Role[];
+  branch: { id: string; code: string; name: string } | null;
+  bank_name: string; base_currency: string; business_date: BusinessDay;
+}
+export interface Branch { id: string; code: string; name: string; active: boolean }
+export interface StaffMember {
+  id: string; username: string; full_name: string; email: string | null; branch_id: string | null; roles: Role[];
+  active: boolean; mfa_enabled: boolean; must_change_password: boolean; locked: boolean;
+  last_login_at: string | null; created_at: string;
+}
+export interface GlAccount {
+  id: string; code: string; name: string; type: 'ASSET' | 'LIABILITY' | 'EQUITY' | 'INCOME' | 'EXPENSE';
+  currency: string; parent_id: string | null; parent_code: string | null; postable: boolean; manual_posting: boolean; active: boolean;
+}
+export interface JournalRow {
+  ref: string; business_date: string; value_date: string; posted_at: string; narrative: string; source: string;
+  maker: string; checker: string | null; total: string; reversed: boolean;
+}
+export interface Page<T> { items: T[]; page: number; more: boolean }
+export interface EntryLine { gl_code: string; gl_name: string; currency: string; debit: string; credit: string; narrative: string | null }
+export interface Entry {
+  id: number; ref: string; business_date: string; value_date: string; posted_at: string; narrative: string; source: string;
+  branch_id: string | null; maker: string; checker: string | null; reversal_of: string | null; reversed_by: string | null; lines: EntryLine[];
+}
+export interface LineInput { gl_code: string; debit: string | null; credit: string | null; narrative: string | null }
+export interface Approval {
+  id: string; kind: string; summary: string; payload: Record<string, unknown>; status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
+  maker_id: string; maker_name: string; created_at: string; checker_name: string | null; decided_at: string | null;
+  reason: string | null; result_ref: string | null; can_decide: boolean; mine: boolean;
+}
+export interface TrialLine { code: string; name: string; type: string; currency: string; debit: string; credit: string; balance: string }
+export interface TrialBalance { as_of: string; lines: TrialLine[]; totals: { currency: string; debit: string; credit: string; balanced: boolean }[] }
+export interface AuditLine { id: number; at: string; username: string | null; action: string; entity: string | null; entity_id: string | null; details: Record<string, unknown>; ip: string | null }
+
+/** The code and field of a refusal from the core, e.g. { code: 'not_balanced', field: 'lines' }. */
+export function problem(err: unknown): { code: string; field: string | null } {
+  if (err instanceof HttpErrorResponse) {
+    const body = err.error as { code?: string; field?: string | null } | null;
+    if (body && typeof body.code === 'string') return { code: body.code, field: body.field ?? null };
+    if (err.status === 0) return { code: 'offline', field: null };
+    if (err.status === 403) return { code: 'forbidden', field: null };
+  }
+  return { code: 'unknown', field: null };
+}
+
+function params(values: Record<string, string | number | null | undefined>): HttpParams {
+  let p = new HttpParams();
+  for (const [k, v] of Object.entries(values)) if (v !== null && v !== undefined && v !== '') p = p.set(k, String(v));
+  return p;
+}
+
+@Injectable({ providedIn: 'root' })
+export class Api {
+  private http = inject(HttpClient);
+
+  // Signing in
+  authState(): Observable<AuthState> { return this.http.get<AuthState>('/api/auth/state'); }
+  login(username: string, password: string): Observable<AuthState> { return this.http.post<AuthState>('/api/auth/login', { username, password }); }
+  changePassword(newPassword: string): Observable<AuthState> { return this.http.post<AuthState>('/api/auth/password', { new_password: newPassword }); }
+  mfaSetup(): Observable<{ secret: string; uri: string }> { return this.http.get<{ secret: string; uri: string }>('/api/auth/mfa/setup'); }
+  mfa(code: string): Observable<AuthState> { return this.http.post<AuthState>('/api/auth/mfa', { code }); }
+  logout(): Observable<AuthState> { return this.http.post<AuthState>('/api/auth/logout', {}); }
+  me(): Observable<Me> { return this.http.get<Me>('/api/me'); }
+
+  // Business date
+  closeDay(): Observable<BusinessDay> { return this.http.post<BusinessDay>('/api/business-date/close', {}); }
+
+  // Staff and branches
+  branches(): Observable<Branch[]> { return this.http.get<Branch[]>('/api/branches'); }
+  saveBranch(b: { code: string; name: string; active: boolean }, id?: string): Observable<Branch> {
+    return id ? this.http.put<Branch>(`/api/branches/${id}`, b) : this.http.post<Branch>('/api/branches', b);
+  }
+  staff(): Observable<StaffMember[]> { return this.http.get<StaffMember[]>('/api/staff'); }
+  createStaff(s: { username: string; full_name: string; email: string | null; branch_id: string | null; roles: Role[]; one_time_password: string }): Observable<StaffMember> {
+    return this.http.post<StaffMember>('/api/staff', s);
+  }
+  updateStaff(id: string, s: { full_name: string; email: string | null; branch_id: string | null; roles: Role[] }): Observable<StaffMember> {
+    return this.http.put<StaffMember>(`/api/staff/${id}`, s);
+  }
+  staffAction(id: string, action: 'deactivate' | 'activate' | 'unlock' | 'reset-mfa'): Observable<StaffMember> {
+    return this.http.post<StaffMember>(`/api/staff/${id}/${action}`, {});
+  }
+  resetPassword(id: string, oneTimePassword: string): Observable<StaffMember> {
+    return this.http.post<StaffMember>(`/api/staff/${id}/reset-password`, { one_time_password: oneTimePassword });
+  }
+
+  // Ledger
+  glAccounts(): Observable<GlAccount[]> { return this.http.get<GlAccount[]>('/api/gl-accounts'); }
+  createGlAccount(a: { code: string; name: string; parent_code: string; postable: boolean; manual_posting: boolean }): Observable<GlAccount> {
+    return this.http.post<GlAccount>('/api/gl-accounts', a);
+  }
+  updateGlAccount(id: string, a: { name: string; active: boolean; manual_posting: boolean }): Observable<GlAccount> {
+    return this.http.put<GlAccount>(`/api/gl-accounts/${id}`, a);
+  }
+  journal(f: { from?: string; to?: string; q?: string; page?: number }): Observable<Page<JournalRow>> {
+    return this.http.get<Page<JournalRow>>('/api/journal', { params: params(f) });
+  }
+  entry(ref: string): Observable<Entry> { return this.http.get<Entry>(`/api/journal/${encodeURIComponent(ref)}`); }
+  requestJournal(j: { narrative: string; value_date: string | null; lines: LineInput[] }): Observable<{ approval_id: string }> {
+    return this.http.post<{ approval_id: string }>('/api/journal/requests', j);
+  }
+  requestReversal(ref: string, reason: string): Observable<{ approval_id: string }> {
+    return this.http.post<{ approval_id: string }>(`/api/journal/${encodeURIComponent(ref)}/reverse`, { reason });
+  }
+  trialBalance(date?: string): Observable<TrialBalance> { return this.http.get<TrialBalance>('/api/reports/trial-balance', { params: params({ date }) }); }
+
+  // Approvals and audit
+  approvals(status?: string): Observable<Approval[]> { return this.http.get<Approval[]>('/api/approvals', { params: params({ status }) }); }
+  approve(id: string): Observable<Approval> { return this.http.post<Approval>(`/api/approvals/${id}/approve`, {}); }
+  reject(id: string, reason: string | null): Observable<Approval> { return this.http.post<Approval>(`/api/approvals/${id}/reject`, { reason }); }
+  audit(f: { username?: string; entity?: string; entity_id?: string; page?: number }): Observable<Page<AuditLine>> {
+    return this.http.get<Page<AuditLine>>('/api/audit', { params: params(f) });
+  }
+}
+
+/** A session that ended (time-out, deactivated, roles changed): back to signing in. */
+export const signedOutInterceptor: HttpInterceptorFn = (req, next) =>
+  next(req).pipe(
+    catchError((err: unknown) => {
+      if (err instanceof HttpErrorResponse && err.status === 401 && !req.url.startsWith('/api/auth/')
+          && !location.pathname.startsWith('/sign-in')) {
+        location.assign('/sign-in');
+      }
+      return throwError(() => err);
+    }),
+  );

@@ -1,0 +1,83 @@
+/** What each refusal from the core means, in plain words. */
+const MESSAGES: Record<string, string> = {
+  invalid_login: 'That username and password do not match.',
+  locked: 'Too many wrong attempts: this account is locked for 15 minutes. An administrator can unlock it sooner.',
+  wrong_code: 'That code is not right, or was already used. Wait for the next code and try again.',
+  sign_in_again: 'Signing in took too long. Start again.',
+  password_too_short: 'Use at least 12 characters.',
+  password_has_username: 'The password must not contain the username.',
+  password_too_simple: 'Use more different characters.',
+  password_unchanged: 'Choose a password different from the one-time password.',
+  passwords_differ: 'The two passwords are not the same.',
+  forbidden: 'Your role does not allow this.',
+  offline: 'The core banking server cannot be reached.',
+  conflict: 'This conflicts with something already recorded.',
+  invalid: 'Some information is missing or not valid.',
+  not_found: 'Not found.',
+  already_exists: 'This already exists.',
+  invalid_username: 'Usernames use 3–40 lowercase letters, digits, dots, hyphens or underscores.',
+  unknown_branch: 'Choose an active branch.',
+  own_roles: 'Another administrator must change your roles.',
+  own_account: 'Another administrator must do this for your account.',
+  own_request: 'Someone else must approve your own request.',
+  already_decided: 'This was already decided.',
+  reason_required: 'Give a reason.',
+  narrative_required: 'Describe the entry.',
+  two_lines_or_more: 'An entry needs two lines or more.',
+  too_many_lines: 'Too many lines.',
+  unknown_account: 'There is no account with this code.',
+  account_not_postable: 'This is a heading or a closed account: it takes no entries.',
+  system_account: 'Only the system posts to this account (customer money goes through customer accounts).',
+  debit_or_credit: 'Each line is either a debit or a credit.',
+  invalid_amount: 'Amounts are positive, with at most two decimals.',
+  not_balanced: 'Debits and credits must be equal.',
+  value_date_in_future: 'The value date cannot be after the business date.',
+  already_reversed: 'This entry was already reversed.',
+  is_a_reversal: 'A reversal is not reversed: post a new entry instead.',
+  end_of_day_running: 'End of day is running: try again in a moment.',
+  next_day_not_reached: 'The next business day has not started yet.',
+  no_open_day: 'No business day is open.',
+  parent_is_postable: 'Choose a heading (an account that takes no entries) as the parent.',
+  unknown: 'Something went wrong. Try again.',
+};
+
+export function message(code: string | null | undefined): string {
+  return (code && MESSAGES[code]) || MESSAGES['unknown'];
+}
+
+export const ROLE_NAMES: Record<string, string> = {
+  ADMIN: 'Administrator', FINANCE: 'Finance', OPERATIONS: 'Operations', AUDITOR: 'Internal audit', COMPLIANCE: 'Compliance',
+  TELLER: 'Teller', HEAD_TELLER: 'Head teller', BRANCH_MANAGER: 'Branch manager', CREDIT_OFFICER: 'Credit officer', CREDIT_MANAGER: 'Credit manager',
+};
+
+export const ROLE_DUTIES: Record<string, string> = {
+  ADMIN: 'Staff, roles and branches. Cannot move money.',
+  FINANCE: 'Chart of accounts, manual journals and their approval, reports.',
+  OPERATIONS: 'Closes the business day.',
+  AUDITOR: 'Reads everything, including the audit log. Changes nothing.',
+  COMPLIANCE: 'Customers, KYC and AML (next phase).',
+  TELLER: 'Cash in and out (later phase).', HEAD_TELLER: 'Vault and tills (later phase).',
+  BRANCH_MANAGER: 'Branch approvals (later phase).', CREDIT_OFFICER: 'Loan applications (later phase).', CREDIT_MANAGER: 'Loan approvals (later phase).',
+};
+
+/** 1500000.5 -> "1,500,000.50": amounts stay strings from the core; only the display is grouped. */
+export function amount(value: string | null | undefined): string {
+  if (value === null || value === undefined || value === '') return '';
+  const negative = value.startsWith('-');
+  const [whole, cents = ''] = (negative ? value.slice(1) : value).split('.');
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return (negative ? '−' : '') + grouped + '.' + (cents + '00').slice(0, 2);
+}
+
+/** Adds decimal strings exactly (in cents), for running totals on screen. */
+export function sum(values: (string | null | undefined)[]): string {
+  let cents = 0n;
+  for (const raw of values) {
+    const v = (raw ?? '').replace(/[,\s]/g, '');
+    if (!/^\d+(\.\d{1,2})?$/.test(v)) continue;
+    const [w, c = ''] = v.split('.');
+    cents += BigInt(w) * 100n + BigInt((c + '00').slice(0, 2));
+  }
+  const s = cents.toString().padStart(3, '0');
+  return s.slice(0, -2) + '.' + s.slice(-2);
+}
