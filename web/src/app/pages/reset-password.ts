@@ -69,7 +69,7 @@ export class ResetPasswordPage implements OnInit {
     }
     this.busy.set(true);
     this.error.set(null);
-    this.api.resetPassword(this.token, this.newPassword).subscribe({
+    this.api.resetWithLink(this.token, this.newPassword).subscribe({
       next: () => { this.busy.set(false); this.newPassword = ''; this.again = ''; this.done.set(true); },
       error: (e) => { this.busy.set(false); this.error.set(message(problem(e).code)); },
     });
