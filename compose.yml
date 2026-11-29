@@ -1,0 +1,49 @@
+# One bank per installation. Start with: docker compose up -d --build
+# Secrets come from .env (see .env.example); nothing starts without them.
+name: corebanking
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: corebanking
+      POSTGRES_USER: corebanking
+      POSTGRES_PASSWORD: ${CORE_DB_PASSWORD:?Set CORE_DB_PASSWORD in .env}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U corebanking -d corebanking"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  api:
+    build: ./api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      CORE_DB_HOST: db
+      CORE_DB_PASSWORD: ${CORE_DB_PASSWORD:?Set CORE_DB_PASSWORD in .env}
+      CORE_SECRET_KEY: ${CORE_SECRET_KEY:?Set CORE_SECRET_KEY in .env}
+      CORE_BANK_NAME: ${CORE_BANK_NAME:-Demo Commercial Bank (made up)}
+      CORE_SECURE_COOKIES: ${CORE_SECURE_COOKIES:-true}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health | grep -q UP"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  web:
+    build: ./web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8088:80"
+
+volumes:
+  db-data:

@@ -1,0 +1,8 @@
+# Tests only: a fixed, throwaway key and plain-HTTP cookies. The database comes from the environment (CI starts one).
+corebanking:
+  secret-key: "dGVzdC1vbmx5LWtleS0zMi1ieXRlcy1sb25nLTEyMzQ="
+  secure-cookies: false
+  bank-name: "Test Bank"
+spring:
+  flyway:
+    clean-disabled: false

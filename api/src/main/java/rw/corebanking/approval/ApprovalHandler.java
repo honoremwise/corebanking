@@ -1,0 +1,18 @@
+package rw.corebanking.approval;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import java.util.UUID;
+import rw.corebanking.security.Role;
+import rw.corebanking.security.StaffPrincipal;
+
+/** Carries out one kind of change once a second person approves it. */
+public interface ApprovalHandler {
+
+    String kind();
+
+    /** Who may approve (never the person who asked). */
+    Role checkerRole();
+
+    /** Makes the change; returns a reference to what it made (e.g. a journal entry's reference). */
+    String apply(JsonNode payload, UUID makerId, StaffPrincipal checker);
+}

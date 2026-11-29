@@ -1,0 +1,39 @@
+-- A starting chart of accounts: a made-up example for the demo bank. A real bank loads its own chart.
+-- manual_posting = false: only the system posts there (customer deposits, loans, interest), never a manual journal.
+
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable) VALUES (gen_random_uuid(), '1', 'Assets', 'ASSET', 'RWF', NULL, false);
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable) VALUES (gen_random_uuid(), '2', 'Liabilities', 'LIABILITY', 'RWF', NULL, false);
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable) VALUES (gen_random_uuid(), '3', 'Equity', 'EQUITY', 'RWF', NULL, false);
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable) VALUES (gen_random_uuid(), '4', 'Income', 'INCOME', 'RWF', NULL, false);
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable) VALUES (gen_random_uuid(), '5', 'Expenses', 'EXPENSE', 'RWF', NULL, false);
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '1010', 'Cash in vaults', 'ASSET', 'RWF', id, true, true FROM gl_accounts WHERE code = '1';
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '1020', 'Cash in tellers'' tills', 'ASSET', 'RWF', id, true, true FROM gl_accounts WHERE code = '1';
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '1100', 'Balances with the National Bank of Rwanda', 'ASSET', 'RWF', id, true, true FROM gl_accounts WHERE code = '1';
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '1200', 'Balances with other banks', 'ASSET', 'RWF', id, true, true FROM gl_accounts WHERE code = '1';
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '1300', 'Treasury bills and bonds', 'ASSET', 'RWF', id, true, true FROM gl_accounts WHERE code = '1';
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '1400', 'Loans to customers', 'ASSET', 'RWF', id, true, false FROM gl_accounts WHERE code = '1';
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '1410', 'Interest receivable on loans', 'ASSET', 'RWF', id, true, false FROM gl_accounts WHERE code = '1';
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '1490', 'Loan loss provisions', 'ASSET', 'RWF', id, true, false FROM gl_accounts WHERE code = '1';
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '1500', 'Property and equipment', 'ASSET', 'RWF', id, true, true FROM gl_accounts WHERE code = '1';
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '1600', 'Other assets', 'ASSET', 'RWF', id, true, true FROM gl_accounts WHERE code = '1';
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '1900', 'Suspense (assets)', 'ASSET', 'RWF', id, true, true FROM gl_accounts WHERE code = '1';
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '2010', 'Customer current accounts', 'LIABILITY', 'RWF', id, true, false FROM gl_accounts WHERE code = '2';
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '2020', 'Customer savings accounts', 'LIABILITY', 'RWF', id, true, false FROM gl_accounts WHERE code = '2';
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '2030', 'Customer fixed deposits', 'LIABILITY', 'RWF', id, true, false FROM gl_accounts WHERE code = '2';
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '2100', 'Interest payable on deposits', 'LIABILITY', 'RWF', id, true, false FROM gl_accounts WHERE code = '2';
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '2200', 'Balances due to other banks', 'LIABILITY', 'RWF', id, true, true FROM gl_accounts WHERE code = '2';
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '2300', 'Borrowings', 'LIABILITY', 'RWF', id, true, true FROM gl_accounts WHERE code = '2';
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '2400', 'Other liabilities', 'LIABILITY', 'RWF', id, true, true FROM gl_accounts WHERE code = '2';
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '2900', 'Suspense (liabilities)', 'LIABILITY', 'RWF', id, true, true FROM gl_accounts WHERE code = '2';
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '3010', 'Share capital', 'EQUITY', 'RWF', id, true, true FROM gl_accounts WHERE code = '3';
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '3020', 'Retained earnings', 'EQUITY', 'RWF', id, true, true FROM gl_accounts WHERE code = '3';
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '4010', 'Interest income on loans', 'INCOME', 'RWF', id, true, false FROM gl_accounts WHERE code = '4';
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '4020', 'Interest income on placements', 'INCOME', 'RWF', id, true, true FROM gl_accounts WHERE code = '4';
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '4100', 'Fees and commissions', 'INCOME', 'RWF', id, true, true FROM gl_accounts WHERE code = '4';
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '4900', 'Other income', 'INCOME', 'RWF', id, true, true FROM gl_accounts WHERE code = '4';
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '5010', 'Interest expense on deposits', 'EXPENSE', 'RWF', id, true, false FROM gl_accounts WHERE code = '5';
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '5100', 'Staff costs', 'EXPENSE', 'RWF', id, true, true FROM gl_accounts WHERE code = '5';
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '5200', 'Premises and equipment', 'EXPENSE', 'RWF', id, true, true FROM gl_accounts WHERE code = '5';
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '5300', 'Loan loss provision expense', 'EXPENSE', 'RWF', id, true, false FROM gl_accounts WHERE code = '5';
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '5400', 'Cash shortages', 'EXPENSE', 'RWF', id, true, true FROM gl_accounts WHERE code = '5';
+INSERT INTO gl_accounts (id, code, name, type, currency, parent_id, postable, manual_posting) SELECT gen_random_uuid(), '5900', 'Other expenses', 'EXPENSE', 'RWF', id, true, true FROM gl_accounts WHERE code = '5';
