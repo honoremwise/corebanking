@@ -37,6 +37,7 @@ import rw.corebanking.staff.StaffService;
  * migrate                                                       brings the database up to date (needs CORE_DB_OWNER_PASSWORD)
  * create-admin --username=jdoe --name="Jane Doe" [--email=...]   asks for the password (typed twice)
  * seed-demo                                                     asks for one password for the demo staff
+ * reset-demo                                                    test mode only: wipes everything, then seed-demo
  * </pre>
  * Without a terminal (e.g. piped), the password is read from the first line of standard input.
  */
@@ -71,7 +72,7 @@ public class Commands {
                     yield 0;
                 }
                 case "create-admin" -> createAdmin(options);
-                case "seed-demo" -> seedDemo();
+                case "seed-demo", "reset-demo" -> seedDemo();
                 default -> 2;
             };
         } catch (ApiException e) {
@@ -133,12 +134,59 @@ public class Commands {
                             line("1500", "2500000000", null), line("3010", null, "20000000000"), line("3020", null, "8000000000"))));
             System.out.println("Demo opening balances posted.");
         }
+        int holidays = seedHolidays();
+        if (holidays > 0) {
+            System.out.println("Rwanda's public holidays: " + holidays + " days (add Eid al-Fitr and Eid al-Adha when announced).");
+        }
         int opened = seedCustomers();
         if (opened > 0) {
             System.out.println("Demo customers: " + opened + " (some approved by compliance, some waiting).");
         }
         System.out.println("Demo bank ready.");
         return 0;
+    }
+
+    /**
+     * Rwanda's official public holidays (Presidential Order 54/01 of 24/02/2017) for this year and next: the fixed
+     * dates, Good Friday, Easter Monday and Umuganura (first Friday of August). The Eids are announced each year, and
+     * holidays on a weekend move to the next working day: the bank adds those. Only when the calendar has no days yet.
+     */
+    public int seedHolidays() {
+        Integer existing = jdbc.queryForObject("SELECT count(*) FROM calendar_days", Map.of(), Integer.class);
+        if (existing == null || existing > 0) {
+            return 0;
+        }
+        int year = LocalDate.now().getYear();
+        int n = 0;
+        for (int y = year; y <= year + 1; y++) {
+            LocalDate easter = easter(y);
+            LocalDate umuganura = LocalDate.of(y, 8, 1);
+            while (umuganura.getDayOfWeek() != java.time.DayOfWeek.FRIDAY) {
+                umuganura = umuganura.plusDays(1);
+            }
+            Object[][] days = {
+                    {LocalDate.of(y, 1, 1), "New Year's Day"}, {LocalDate.of(y, 1, 2), "New Year holiday"},
+                    {LocalDate.of(y, 2, 1), "National Heroes' Day"}, {easter.minusDays(2), "Good Friday"},
+                    {easter.plusDays(1), "Easter Monday"}, {LocalDate.of(y, 4, 7), "Genocide against the Tutsi Memorial Day"},
+                    {LocalDate.of(y, 5, 1), "Labour Day"}, {LocalDate.of(y, 7, 1), "Independence Day"},
+                    {LocalDate.of(y, 7, 4), "Liberation Day"}, {umuganura, "Umuganura Day"},
+                    {LocalDate.of(y, 8, 15), "Assumption Day"}, {LocalDate.of(y, 12, 25), "Christmas Day"},
+                    {LocalDate.of(y, 12, 26), "Boxing Day"}};
+            for (Object[] d : days) {
+                n += jdbc.update("INSERT INTO calendar_days (day, kind, name) VALUES (:d, 'HOLIDAY', :name) ON CONFLICT DO NOTHING",
+                        new MapSqlParameterSource().addValue("d", d[0]).addValue("name", d[1]));
+            }
+        }
+        return n;
+    }
+
+    /** Easter Sunday (Gregorian calendar; the anonymous algorithm). */
+    static LocalDate easter(int y) {
+        int a = y % 19, b = y / 100, c = y % 100, d = b / 4, e = b % 4, f = (b + 8) / 25, g = (b - f + 1) / 3;
+        int h = (19 * a + b - d - g + 15) % 30, i = c / 4, k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7;
+        int m = (a + 11 * h + 22 * l) / 451;
+        int month = (h + l - 7 * m + 114) / 31, day = (h + l - 7 * m + 114) % 31 + 1;
+        return LocalDate.of(y, month, day);
     }
 
     /**

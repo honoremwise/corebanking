@@ -4,6 +4,7 @@ import { onlyFor, signedIn } from './core/session';
 import { ApprovalsPage } from './pages/approvals';
 import { AuditPage } from './pages/audit';
 import { BranchesPage } from './pages/branches';
+import { CalendarPage } from './pages/calendar';
 import { ChartPage } from './pages/chart';
 import { CustomerPage, CustomersPage, NewCustomerPage } from './pages/customers';
 import { HomePage } from './pages/home';
@@ -29,6 +30,7 @@ export const routes: Routes = [
   { path: 'journal/:ref', component: EntryPage, canActivate: [signedIn, onlyFor('FINANCE', 'AUDITOR')] },
   { path: 'trial-balance', component: TrialBalancePage, canActivate: [signedIn, onlyFor('FINANCE', 'AUDITOR')] },
   { path: 'chart', component: ChartPage, canActivate: [signedIn] },
+  { path: 'close-of-business', component: CalendarPage, canActivate: [signedIn, onlyFor('OPERATIONS', 'FINANCE', 'AUDITOR', 'ADMIN')] },
   { path: 'staff', component: StaffPage, canActivate: [signedIn, onlyFor('ADMIN')] },
   { path: 'branches', component: BranchesPage, canActivate: [signedIn, onlyFor('ADMIN')] },
   { path: 'audit', component: AuditPage, canActivate: [signedIn, onlyFor('ADMIN', 'AUDITOR')] },

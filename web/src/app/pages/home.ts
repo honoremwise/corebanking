@@ -1,8 +1,8 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { Api, Approval, problem } from '../core/api';
+import { Api, Approval } from '../core/api';
 import { Session } from '../core/session';
-import { ROLE_DUTIES, ROLE_NAMES, message } from '../core/text';
+import { ROLE_DUTIES, ROLE_NAMES } from '../core/text';
 
 @Component({
   selector: 'cb-home',
@@ -12,7 +12,7 @@ import { ROLE_DUTIES, ROLE_NAMES, message } from '../core/text';
       <div class="page-head">
         <div>
           <h1>Good day, {{ me.full_name.split(' ')[0] }}</h1>
-          <p class="muted">{{ me.bank_name }} · business date {{ me.business_date.date }}</p>
+          <p class="muted">{{ me.bank_name }} · processing date {{ me.business_date.date }}</p>
         </div>
       </div>
       @if (message()) { <p class="alert" [class.error]="!ok()" [class.ok]="ok()">{{ message() }}</p> }
@@ -44,16 +44,9 @@ import { ROLE_DUTIES, ROLE_NAMES, message } from '../core/text';
 
       @if (session.has('OPERATIONS')) {
         <section class="sheet">
-          <h2>End of day</h2>
-          <p class="muted">Closes business date {{ me.business_date.date }} and opens the next day. Later phases add interest, fees and loan jobs here. A day after today's date is never opened.</p>
-          @if (confirming()) {
-            <div class="row">
-              <button class="btn danger" type="button" (click)="closeDay()" [disabled]="busy()">Close {{ me.business_date.date }}</button>
-              <button class="btn ghost" type="button" (click)="confirming.set(false)">Cancel</button>
-            </div>
-          } @else {
-            <button class="btn" type="button" (click)="confirming.set(true)">Run end of day</button>
-          }
+          <h2>Close of business</h2>
+          <p class="muted">Processing date {{ me.business_date.date }}. Close it, and keep the bank's working days and holidays, on the Close of business page.</p>
+          <a class="btn" routerLink="/close-of-business">Go to close of business</a>
         </section>
       }
     }
@@ -74,17 +67,4 @@ export class HomePage implements OnInit {
     this.api.approvals('PENDING').subscribe({ next: (list) => this.waiting.set(list.filter((a) => a.can_decide).slice(0, 8)), error: () => undefined });
   }
 
-  closeDay(): void {
-    this.busy.set(true);
-    this.api.closeDay().subscribe({
-      next: (day) => {
-        this.busy.set(false);
-        this.confirming.set(false);
-        this.ok.set(true);
-        this.message.set(`Day closed. Business date is now ${day.date}.`);
-        this.session.load().subscribe();
-      },
-      error: (e) => { this.busy.set(false); this.ok.set(false); this.message.set(message(problem(e).code)); },
-    });
-  }
 }

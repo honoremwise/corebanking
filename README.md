@@ -58,6 +58,23 @@ new `CORE_DB_PASSWORD`, create the login once with
 `docker compose exec db psql -U corebanking -c "CREATE ROLE corebanking_app LOGIN PASSWORD '<new CORE_DB_PASSWORD>'"`,
 then `docker compose up -d --build`.
 
+## Dates and close of business
+
+- **Processing date**: the bank's working day; every entry is booked on it. **System date**: the real date, never
+  moved; every record also keeps when it really happened. Both are shown at the top of every screen.
+- **Close of business** (Operations → Close of business) closes the processing date, runs the end-of-day jobs and opens
+  the next working day of the bank's calendar: the working week (any days, Saturday and Sunday included), public
+  holidays and special working days. Every calendar change waits for a second operations officer.
+- Close of business may run **ahead of the system date** (before a long weekend) up to a set number of days, with a
+  second operations officer's approval. A closed day is never reopened: going back is done with value dates, up to a
+  set number of days.
+- `seed-demo` loads Rwanda's public holidays for this year and next (add Eid al-Fitr and Eid al-Adha when announced).
+
+**Test mode** (for trying things, never for a real bank): set `CORE_TEST_MODE=true` in `.env`, then
+`docker compose up -d`. Operations can move the processing date forward any distance in one go (close of business
+runs for every day on the way), and `docker compose run --rm migrate reset-demo` wipes everything and seeds the demo
+again. Without test mode, reset-demo refuses and changes nothing.
+
 ## Layout
 
 - `api/`: Spring Boot 3, Java 21, PostgreSQL, Flyway migrations (`api/src/main/resources/db/migration`).

@@ -17,11 +17,13 @@ public class MeController {
     private final CoreProperties props;
     private final BusinessDateService days;
     private final NamedParameterJdbcTemplate jdbc;
+    private final java.time.Clock clock;
 
-    public MeController(CoreProperties props, BusinessDateService days, NamedParameterJdbcTemplate jdbc) {
+    public MeController(CoreProperties props, BusinessDateService days, NamedParameterJdbcTemplate jdbc, java.time.Clock clock) {
         this.props = props;
         this.days = days;
         this.jdbc = jdbc;
+        this.clock = clock;
     }
 
     /** Who is signed in, for which bank, on which business date, and what waits for their approval. */
@@ -37,6 +39,9 @@ public class MeController {
         out.put("bank_name", props.bankName());
         out.put("base_currency", props.baseCurrency());
         out.put("business_date", days.current());
+        // The real date and time, which nobody moves (the processing date above is the bank's working day).
+        out.put("system_time", java.time.ZonedDateTime.now(clock.withZone(java.time.ZoneId.of(props.timeZone()))).toOffsetDateTime());
+        out.put("test_mode", props.testMode());
         return out;
     }
 

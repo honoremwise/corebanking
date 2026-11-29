@@ -162,3 +162,9 @@ input.num { text-align: right; }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; word-break: break-word; }
 @media (max-width: 860px) { .grid .wide-2 { grid-column: 1 / -1; } }
+
+/* Dates in the top bar: the processing date stands out when it differs from the real (system) date. */
+.day b.ahead { background: var(--warn-bg); color: var(--warn); }
+.day .sys { font-variant-numeric: tabular-nums; color: var(--ink); font-weight: 600; }
+.weekdays { display: flex; flex-wrap: wrap; gap: 8px; }
+.weekdays label.check { border: 1px solid var(--field); border-radius: 8px; padding: 6px 12px; }

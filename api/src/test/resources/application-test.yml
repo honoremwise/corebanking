@@ -3,6 +3,7 @@ corebanking:
   secret-key: "dGVzdC1vbmx5LWtleS0zMi1ieXRlcy1sb25nLTEyMzQ="
   secure-cookies: false
   bank-name: "Test Bank"
+  test-mode: true
 spring:
   flyway:
     enabled: true

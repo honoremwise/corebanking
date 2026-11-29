@@ -11,14 +11,13 @@ public record CoreProperties(
         String baseCurrency,
         boolean secureCookies,
         boolean allowOwnerLogin,
+        boolean testMode,
         String publicUrl,
         String mailFrom,
         String staffEmailDomain,
-        Posting posting,
         Login login) {
 
     /** {@code emailCodes}: a code by email may replace the authenticator app's code (for staff without their phone). */
     public record Login(int maxFailures, int lockMinutes, int pendingMinutes, boolean emailCodes) {}
 
-    public record Posting(int maxBackValueDays) {}
 }

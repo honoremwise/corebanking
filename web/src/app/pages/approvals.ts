@@ -12,7 +12,7 @@ interface StoredLine { gl_code: string; debit: string | null; credit: string | n
   imports: [FormsModule, RouterLink],
   template: `
     <div class="page-head">
-      <div><h1>Approvals</h1><p class="muted">A second person approves every manual journal, reversal, new customer and change to a customer.</p></div>
+      <div><h1>Approvals</h1><p class="muted">A second person approves manual journals, reversals, customers and their changes, the calendar, and close of business ahead of the system date.</p></div>
       <select [(ngModel)]="status" (ngModelChange)="load()" aria-label="Show">
         <option value="PENDING">Waiting</option><option value="APPROVED">Approved</option>
         <option value="REJECTED">Rejected</option><option value="CANCELLED">Withdrawn</option><option value="">All</option>
@@ -69,7 +69,7 @@ interface StoredLine { gl_code: string; debit: string | null; credit: string | n
                 <button class="btn ghost" type="button" (click)="rejecting.set(null)">Cancel</button>
               } @else {
                 <button class="btn ghost" type="button" (click)="rejecting.set(a.id); reason = ''">Reject…</button>
-                <button class="btn" type="button" (click)="approve(a)" [disabled]="busy()">{{ a.kind === 'CUSTOMER_ONBOARDING' ? 'Approve customer' : a.kind === 'CUSTOMER_CHANGE' ? 'Approve change' : 'Approve and post' }}</button>
+                <button class="btn" type="button" (click)="approve(a)" [disabled]="busy()">{{ a.kind === 'CUSTOMER_ONBOARDING' ? 'Approve customer' : a.kind === 'CUSTOMER_CHANGE' ? 'Approve change' : a.kind.startsWith('CALENDAR') || a.kind === 'BUSINESS_DATE_AHEAD' ? 'Approve' : 'Approve and post' }}</button>
               }
             } @else if (a.mine) {
               <span class="muted small">Waiting for another officer.</span>
@@ -108,7 +108,7 @@ export class ApprovalsPage implements OnInit {
   }
 
   kindName(kind: string): string {
-    return ({ MANUAL_JOURNAL: 'Manual journal', REVERSAL: 'Reversal', CUSTOMER_ONBOARDING: 'New customer', CUSTOMER_CHANGE: 'Customer change' } as Record<string, string>)[kind] ?? kind;
+    return ({ MANUAL_JOURNAL: 'Manual journal', REVERSAL: 'Reversal', CUSTOMER_ONBOARDING: 'New customer', CUSTOMER_CHANGE: 'Customer change', CALENDAR_SETTINGS: 'Calendar settings', CALENDAR_DAY: 'Calendar day', BUSINESS_DATE_AHEAD: 'Close of business ahead of the system date' } as Record<string, string>)[kind] ?? kind;
   }
 
   changes(a: Approval): FieldChange[] {

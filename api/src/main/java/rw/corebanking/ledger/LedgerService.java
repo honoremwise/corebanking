@@ -22,7 +22,7 @@ import rw.corebanking.audit.AuditService;
 import rw.corebanking.calendar.BusinessDateService;
 import rw.corebanking.common.ApiException;
 import rw.corebanking.common.Money;
-import rw.corebanking.config.CoreProperties;
+import rw.corebanking.calendar.CalendarSettings;
 import rw.corebanking.gl.GlAccount;
 import rw.corebanking.gl.GlAccounts;
 
@@ -39,15 +39,15 @@ public class LedgerService {
     private final GlAccounts accounts;
     private final BusinessDateService days;
     private final AuditService audit;
-    private final int maxBackValueDays;
+    private final CalendarSettings calendar;
 
     public LedgerService(NamedParameterJdbcTemplate jdbc, GlAccounts accounts, BusinessDateService days, AuditService audit,
-                         CoreProperties props) {
+                         CalendarSettings calendar) {
         this.jdbc = jdbc;
         this.accounts = accounts;
         this.days = days;
         this.audit = audit;
-        this.maxBackValueDays = props.posting().maxBackValueDays();
+        this.calendar = calendar;
     }
 
     public record Line(UUID glAccountId, BigDecimal debit, BigDecimal credit, String narrative) {}
@@ -155,14 +155,14 @@ public class LedgerService {
 
     /**
      * The value date (the business date when none is given): never after the business date, and back-valued at most
-     * {@code corebanking.posting.max-back-value-days} before it. A reversal keeps to the same rule: it is booked today.
+     * the calendar's "back value days" before it (a bank setting, changed with an authoriser). A reversal keeps to the same rule: it is booked today.
      */
     private LocalDate valueDate(Posting p, LocalDate businessDate) {
         LocalDate valueDate = p.valueDate() == null ? businessDate : p.valueDate();
         if (valueDate.isAfter(businessDate)) {
             throw ApiException.invalid("value_date_in_future", "value_date");
         }
-        if (valueDate.isBefore(businessDate.minusDays(maxBackValueDays))) {
+        if (valueDate.isBefore(businessDate.minusDays(calendar.settings().backValueDays()))) {
             throw ApiException.invalid("value_date_too_old", "value_date");
         }
         return valueDate;

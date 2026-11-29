@@ -77,9 +77,9 @@ corebanking:
   staff-email-domain: ${CORE_STAFF_EMAIL_DOMAIN:}
   # Only for development: let the server start while signed in to the database as the owner of the tables.
   allow-owner-login: ${CORE_ALLOW_OWNER_LOGIN:false}
-  posting:
-    # How far before the business date a value date may go (back-valued entries).
-    max-back-value-days: ${CORE_MAX_BACK_VALUE_DAYS:30}
+  # Test mode: the processing date can be moved forward any distance, and the demo can be reset
+  # (docker compose run --rm migrate reset-demo). Never on in a bank's real installation.
+  test-mode: ${CORE_TEST_MODE:false}
   login:
     max-failures: 5
     lock-minutes: 15

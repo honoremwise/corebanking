@@ -33,6 +33,10 @@ import { ROLE_NAMES } from './core/text';
             <a routerLink="/trial-balance" routerLinkActive="on">Trial balance</a>
           }
           <a routerLink="/chart" routerLinkActive="on">Chart of accounts</a>
+          @if (session.has('OPERATIONS', 'FINANCE', 'AUDITOR', 'ADMIN')) {
+            <p class="group">Operations</p>
+            <a routerLink="/close-of-business" routerLinkActive="on">Close of business</a>
+          }
           @if (session.has('ADMIN', 'AUDITOR')) {
             <p class="group">Administration</p>
             @if (session.has('ADMIN')) {
@@ -49,8 +53,10 @@ import { ROLE_NAMES } from './core/text';
         </nav>
         <div>
           <header class="top">
-            <span class="day">Business date <b>{{ me.business_date.date }}</b>
-              @if (me.business_date.status !== 'OPEN') { <span class="tag warn">End of day running</span> }</span>
+            @if (me.test_mode) { <span class="tag bad" title="Dates can be moved and the demo reset">TEST MODE</span> }
+            <span class="day">Processing date <b [class.ahead]="me.business_date.date !== me.system_time.slice(0, 10)">{{ me.business_date.date }}</b>
+              @if (me.business_date.status !== 'OPEN') { <span class="tag warn">Close of business running</span> }</span>
+            <span class="day">System date <span class="sys">{{ me.system_time.slice(0, 10) }} {{ me.system_time.slice(11, 16) }}</span></span>
           </header>
           <main><router-outlet /></main>
         </div>

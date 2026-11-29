@@ -12,7 +12,12 @@ export interface BusinessDay { date: string; status: 'OPEN' | 'CLOSING' | 'CLOSE
 export interface Me {
   id: string; username: string; full_name: string; roles: Role[];
   branch: { id: string; code: string; name: string } | null;
-  bank_name: string; base_currency: string; business_date: BusinessDay;
+  bank_name: string; base_currency: string; business_date: BusinessDay; system_time: string; test_mode: boolean;
+}
+export interface CalendarDay { date: string; kind: 'HOLIDAY' | 'WORKING'; name: string }
+export interface CalendarInfo {
+  processing_date: string; system_date: string; next_working_day: string; next_needs_authoriser: boolean; next_too_far_ahead: boolean;
+  settings: { working_days: number[]; max_days_ahead: number; back_value_days: number }; days: CalendarDay[]; test_mode: boolean;
 }
 export interface Branch { id: string; code: string; name: string; active: boolean }
 export interface StaffMember {
@@ -112,7 +117,20 @@ export class Api {
   me(): Observable<Me> { return this.http.get<Me>('/api/me'); }
 
   // Business date
-  closeDay(): Observable<BusinessDay> { return this.http.post<BusinessDay>('/api/business-date/close', {}); }
+  closeDay(): Observable<{ date?: string; status?: string; approval_id?: string; next?: string }> {
+    return this.http.post<{ date?: string; status?: string; approval_id?: string; next?: string }>('/api/business-date/close', {});
+  }
+  moveDate(to: string): Observable<BusinessDay> { return this.http.post<BusinessDay>('/api/business-date/move', { to }); }
+  calendar(): Observable<CalendarInfo> { return this.http.get<CalendarInfo>('/api/calendar'); }
+  calendarSettings(s: { working_days: number[]; max_days_ahead: number; back_value_days: number }): Observable<{ approval_id: string }> {
+    return this.http.post<{ approval_id: string }>('/api/calendar/settings', s);
+  }
+  addCalendarDay(d: { date: string; kind: string; name: string }): Observable<{ approval_id: string }> {
+    return this.http.post<{ approval_id: string }>('/api/calendar/days', d);
+  }
+  removeCalendarDay(date: string): Observable<{ approval_id: string }> {
+    return this.http.post<{ approval_id: string }>(`/api/calendar/days/${date}/remove`, {});
+  }
 
   // Staff and branches
   branches(): Observable<Branch[]> { return this.http.get<Branch[]>('/api/branches'); }

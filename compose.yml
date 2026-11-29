@@ -33,6 +33,7 @@ services:
       CORE_DB_OWNER_PASSWORD: ${CORE_DB_OWNER_PASSWORD:?Set CORE_DB_OWNER_PASSWORD in .env}
       CORE_DB_PASSWORD: ${CORE_DB_PASSWORD:?Set CORE_DB_PASSWORD in .env}
       CORE_SECRET_KEY: ${CORE_SECRET_KEY:?Set CORE_SECRET_KEY in .env}
+      CORE_TEST_MODE: ${CORE_TEST_MODE:-false}
 
   api:
     build: ./api
@@ -47,6 +48,7 @@ services:
       CORE_BANK_NAME: ${CORE_BANK_NAME:-Demo Commercial Bank (made up)}
       CORE_SECURE_COOKIES: ${CORE_SECURE_COOKIES:-true}
       CORE_PUBLIC_URL: ${CORE_PUBLIC_URL:-http://localhost:8088}
+      CORE_TEST_MODE: ${CORE_TEST_MODE:-false}
       CORE_MAIL_FROM: ${CORE_MAIL_FROM:-Nezal Corebanking <no-reply@corebanking.local>}
       # The demo sends email to Mailpit (nothing leaves the machine). A real bank points these at its mail server.
       SPRING_MAIL_HOST: ${CORE_MAIL_HOST:-mailpit}
