@@ -32,6 +32,11 @@ public final class CustomerRisk {
         }
     }
 
+    /** Set.of(...).contains(null) throws: a company has no nationality. */
+    private static boolean flagged(String countryCode) {
+        return countryCode != null && CALL_FOR_ACTION.contains(countryCode);
+    }
+
     public static Rating rate(String type, String nationality, String country, boolean pep, BigDecimal expectedTurnover,
                               List<Owner> owners) {
         List<String> high = new ArrayList<>();
@@ -42,8 +47,7 @@ public final class CustomerRisk {
         if (owners.stream().anyMatch(Owner::pep)) {
             high.add("An owner is a politically exposed person");
         }
-        boolean flagged = CALL_FOR_ACTION.contains(nationality) || CALL_FOR_ACTION.contains(country)
-                || owners.stream().anyMatch(o -> CALL_FOR_ACTION.contains(o.nationality()));
+        boolean flagged = flagged(nationality) || flagged(country) || owners.stream().anyMatch(o -> flagged(o.nationality()));
         if (flagged) {
             high.add("Tie to a country under the FATF call for action");
         }
