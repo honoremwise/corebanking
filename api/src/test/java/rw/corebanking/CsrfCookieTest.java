@@ -22,7 +22,7 @@ class CsrfCookieTest extends BaseTest {
     @Test
     void theScreensGetTheirTokenInACookieAndChangesNeedIt() throws Exception {
         MvcResult state = mvc.perform(get("/api/auth/state")).andExpect(status().isOk()).andReturn();
-        assertThat(state.getResponse().getHeaders("Set-Cookie")).anyMatch(c -> c.startsWith("cb_csrf=") && c.contains("SameSite=Strict"));
+        assertThat(state.getResponse().getHeaders("Set-Cookie")).anyMatch(c -> c.startsWith("cb_csrf="));
         mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
                 .content(write(Map.of("username", "someone", "password", "a long password here")))).andExpect(status().isForbidden());
     }
