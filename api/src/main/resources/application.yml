@@ -76,4 +76,7 @@ corebanking:
   login:
     max-failures: 5
     lock-minutes: 15
-    pending-minutes: 5
+    pending-minutes: 10     # between the password and the code (time enough for an email code to arrive)
+    # Staff may sign in with a code sent to their email instead of the authenticator app. Never within 24 hours
+    # of a password reset by email. Set CORE_EMAIL_CODES=false to require the app.
+    email-codes: ${CORE_EMAIL_CODES:true}

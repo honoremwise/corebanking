@@ -41,6 +41,10 @@ Forgotten password: "Forgot your password?" on the sign-in page emails a link th
 to the address on the staff record. The demo sends every email to Mailpit: read them at http://localhost:8025.
 The new password still needs the authenticator code to sign in.
 
+No phone with you: after the password, "Send a code to my email instead" emails a six-digit code (10 minutes,
+three tries) that replaces the authenticator code. It is refused for 24 hours after a password reset by email, so
+the mailbox alone never gets anyone in. `CORE_EMAIL_CODES=false` turns codes by email off (authenticator only).
+
 Demo staff (after step 4): `finance.maker` and `finance.checker` (one requests a journal, the other approves it),
 `operations` (closes the business day), `auditor` (reads everything).
 

@@ -75,7 +75,8 @@ public class PasswordResets {
         if (recent != null && recent > 0) {
             return;  // one email every two minutes at most
         }
-        jdbc.update("UPDATE password_resets SET used_at = :now WHERE staff_id = :id AND used_at IS NULL",
+        // Earlier links stop working (expired, not "used": used means a password was actually reset with it).
+        jdbc.update("UPDATE password_resets SET expires_at = :now WHERE staff_id = :id AND used_at IS NULL AND expires_at > :now",
                 new MapSqlParameterSource().addValue("id", s.id()).addValue("now", StaffRepository.odt(now)));
         byte[] raw = new byte[32];
         RANDOM.nextBytes(raw);
@@ -125,6 +126,13 @@ public class PasswordResets {
         jdbc.update("UPDATE password_resets SET used_at = :now WHERE id = :id",
                 new MapSqlParameterSource().addValue("id", id).addValue("now", StaffRepository.odt(now)));
         audit.record(s.id(), s.username(), "auth.password_reset_by_email", "staff", s.id(), Map.of());
+    }
+
+    /** Whether this person's password was reset with an email link since then. */
+    public boolean resetByEmailSince(UUID staffId, Instant since) {
+        Integer n = jdbc.queryForObject("SELECT count(*) FROM password_resets WHERE staff_id = :id AND used_at > :since",
+                new MapSqlParameterSource().addValue("id", staffId).addValue("since", StaffRepository.odt(since)), Integer.class);
+        return n != null && n > 0;
     }
 
     private record Link(UUID id, UUID staffId, Instant expiresAt, boolean used) {}

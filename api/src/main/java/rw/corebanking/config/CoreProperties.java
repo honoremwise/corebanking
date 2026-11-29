@@ -16,7 +16,8 @@ public record CoreProperties(
         Posting posting,
         Login login) {
 
-    public record Login(int maxFailures, int lockMinutes, int pendingMinutes) {}
+    /** {@code emailCodes}: a code by email may replace the authenticator app's code (for staff without their phone). */
+    public record Login(int maxFailures, int lockMinutes, int pendingMinutes, boolean emailCodes) {}
 
     public record Posting(int maxBackValueDays) {}
 }

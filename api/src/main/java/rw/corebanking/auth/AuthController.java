@@ -7,6 +7,9 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import java.io.Serializable;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -31,6 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
 import rw.corebanking.audit.AuditService;
 import rw.corebanking.common.ApiException;
 import rw.corebanking.config.CoreProperties;
+import rw.corebanking.mail.Mailer;
 import rw.corebanking.security.SecretBox;
 import rw.corebanking.security.StaffPrincipal;
 import rw.corebanking.security.Totp;
@@ -42,6 +46,10 @@ import rw.corebanking.staff.StaffRepository;
  * Signing in takes two steps: the password, then a code from the person's authenticator app (BNR Regulation
  * 50/2022 asks for multi-factor authentication). On first sign-in the one-time password is changed and the app is
  * registered. Five wrong passwords or codes lock the account for 15 minutes.
+ *
+ * <p>Without their phone, a person may ask for a code by email instead (if their staff record has an address and
+ * the installation allows it). Never within 24 hours of a password reset by email: the mailbox alone must not be
+ * enough to get in.
  */
 @RestController
 @RequestMapping("/api/auth")
@@ -49,14 +57,29 @@ public class AuthController {
 
     static final String PENDING = "cb.pending";
 
-    /** Between the password and the code: who, since when, and a new authenticator secret being registered. */
-    record Pending(UUID staffId, Instant at, String newSecret) implements Serializable {}
+    static final Duration EMAIL_CODE_VALID = Duration.ofMinutes(10);
+    static final Duration EMAIL_CODE_RESEND = Duration.ofSeconds(60);
+    static final Duration NO_EMAIL_CODE_AFTER_RESET = Duration.ofHours(24);
+    static final int EMAIL_CODE_TRIES = 3;
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    /**
+     * Between the password and the code: who, since when, a new authenticator secret being registered, and a code
+     * sent by email (its hash, when it was sent, wrong tries so far).
+     */
+    record Pending(UUID staffId, Instant at, String newSecret, String emailCodeHash, Instant emailCodeAt, int emailTries)
+            implements Serializable {
+        Pending(UUID staffId, Instant at, String newSecret) {
+            this(staffId, at, newSecret, null, null, 0);
+        }
+    }
 
     public record Credentials(@NotBlank @Size(max = 40) String username, @NotBlank @Size(max = 128) String password) {}
 
     public record NewPassword(@NotBlank @Size(max = 128) String newPassword) {}
 
-    public record Code(@NotBlank @Size(max = 10) String code) {}
+    /** {@code via}: "app" (the default) or "email". */
+    public record Code(@NotBlank @Size(max = 10) String code, @Size(max = 10) String via) {}
 
     private final StaffRepository staff;
     private final PasswordEncoder encoder;
@@ -65,10 +88,13 @@ public class AuthController {
     private final CoreProperties props;
     private final Clock clock;
     private final SecurityContextRepository contexts;
+    private final PasswordResets resets;
+    private final Mailer mailer;
     private final String dummyHash;
 
     public AuthController(StaffRepository staff, PasswordEncoder encoder, SecretBox box, AuditService audit,
-                          CoreProperties props, Clock clock, SecurityContextRepository contexts) {
+                          CoreProperties props, Clock clock, SecurityContextRepository contexts, PasswordResets resets,
+                          Mailer mailer) {
         this.staff = staff;
         this.encoder = encoder;
         this.box = box;
@@ -76,6 +102,8 @@ public class AuthController {
         this.props = props;
         this.clock = clock;
         this.contexts = contexts;
+        this.resets = resets;
+        this.mailer = mailer;
         this.dummyHash = encoder.encode(UUID.randomUUID().toString());
     }
 
@@ -90,7 +118,7 @@ public class AuthController {
         if (pending == null) {
             return result(false, null);
         }
-        return staff.byId(pending.staffId()).map(s -> result(false, next(s))).orElse(result(false, null));
+        return staff.byId(pending.staffId()).map(this::step).orElse(result(false, null));
     }
 
     @PostMapping("/login")
@@ -112,7 +140,7 @@ public class AuthController {
         request.getSession(true);
         request.changeSessionId();
         request.getSession().setAttribute(PENDING, new Pending(s.id(), now, null));
-        return result(false, next(s));
+        return step(s);
     }
 
     /** The first sign-in replaces the one-time password an administrator gave. */
@@ -129,7 +157,7 @@ public class AuthController {
         staff.update(s.id(), "password_hash = :hash, must_change_password = false",
                 new MapSqlParameterSource().addValue("hash", encoder.encode(data.newPassword())));
         audit.record(s.id(), s.username(), "auth.password_changed", "staff", s.id(), Map.of());
-        return result(false, next(staff.byId(s.id()).orElseThrow()));
+        return step(staff.byId(s.id()).orElseThrow());
     }
 
     /** A new authenticator secret to register (shown once, as text and a QR code). */
@@ -148,6 +176,44 @@ public class AuthController {
         return Map.of("secret", secret, "uri", Totp.uri(props.bankName(), s.username(), secret));
     }
 
+    /** A six-digit code by email, in place of the authenticator app's code. */
+    @PostMapping("/mfa/email")
+    public Map<String, Object> emailCode(HttpServletRequest request) {
+        Instant now = clock.instant();
+        Staff s = pendingStaff(request);
+        Pending pending = pending(request, true);
+        if (s.mustChangePassword()) {
+            throw ApiException.conflict("change_password_first");
+        }
+        if (s.lockedAt(now)) {
+            request.getSession().removeAttribute(PENDING);
+            throw new ApiException(HttpStatus.LOCKED, "locked");
+        }
+        checkEmailCodesAllowed(s, now);
+        if (pending.emailCodeAt() != null && now.isBefore(pending.emailCodeAt().plus(EMAIL_CODE_RESEND))) {
+            throw ApiException.conflict("email_code_wait");
+        }
+        String code = String.format("%06d", RANDOM.nextInt(1_000_000));
+        request.getSession().setAttribute(PENDING,
+                new Pending(pending.staffId(), now, pending.newSecret(), PasswordResets.hash(code), now, 0));
+        mailer.send(s.email(), "Your Nezal Corebanking sign-in code: " + code, """
+                Hello %s,
+
+                Your code to sign in to Nezal Corebanking (%s) is:
+
+                    %s
+
+                It works once, for 10 minutes.
+
+                If you are not signing in right now, someone knows your password: change it and tell your administrator.
+                """.formatted(s.fullName(), props.bankName(), code));
+        audit.record(s.id(), s.username(), "auth.email_code_sent", "staff", s.id(), Map.of());
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("sent", true);
+        out.put("email", emailHint(s));
+        return out;
+    }
+
     @PostMapping("/mfa")
     public Map<String, Object> mfa(@Valid @RequestBody Code data, HttpServletRequest request, HttpServletResponse response) {
         Instant now = clock.instant();
@@ -160,22 +226,41 @@ public class AuthController {
             request.getSession().removeAttribute(PENDING);
             throw new ApiException(HttpStatus.LOCKED, "locked");
         }
-        String secret;
-        if (s.mfaEnabled()) {
-            secret = box.open(s.mfaSecret());
-        } else if (pending.newSecret() != null) {
-            secret = pending.newSecret();
+        boolean byEmail = "email".equals(data.via());
+        long step;
+        if (byEmail) {
+            checkEmailCodesAllowed(s, now);
+            if (pending.emailCodeHash() == null || !now.isBefore(pending.emailCodeAt().plus(EMAIL_CODE_VALID))) {
+                throw ApiException.invalid("email_code_expired", "code");
+            }
+            byte[] given = PasswordResets.hash(data.code().trim()).getBytes(StandardCharsets.US_ASCII);
+            if (!MessageDigest.isEqual(given, pending.emailCodeHash().getBytes(StandardCharsets.US_ASCII))) {
+                failed(s, now, "email_code");
+                int tries = pending.emailTries() + 1;
+                boolean spent = tries >= EMAIL_CODE_TRIES;  // after three wrong tries, the code stops working
+                request.getSession().setAttribute(PENDING, new Pending(pending.staffId(), pending.at(), pending.newSecret(),
+                        spent ? null : pending.emailCodeHash(), pending.emailCodeAt(), tries));
+                throw ApiException.invalid(spent ? "email_code_expired" : "wrong_code", "code");
+            }
+            step = s.lastTotpStep();
         } else {
-            throw ApiException.conflict("setup_first");
-        }
-        long step = Totp.verify(secret, data.code().trim(), now, s.lastTotpStep());
-        if (step < 0 || !staff.useTotpStep(s.id(), step)) {
-            failed(s, now, "code");
-            throw ApiException.invalid("wrong_code", "code");
-        }
-        if (!s.mfaEnabled()) {
-            staff.update(s.id(), "mfa_secret = :secret, mfa_enabled = true", new MapSqlParameterSource().addValue("secret", box.seal(secret)));
-            audit.record(s.id(), s.username(), "auth.mfa_registered", "staff", s.id(), Map.of());
+            String secret;
+            if (s.mfaEnabled()) {
+                secret = box.open(s.mfaSecret());
+            } else if (pending.newSecret() != null) {
+                secret = pending.newSecret();
+            } else {
+                throw ApiException.conflict("setup_first");
+            }
+            step = Totp.verify(secret, data.code().trim(), now, s.lastTotpStep());
+            if (step < 0 || !staff.useTotpStep(s.id(), step)) {
+                failed(s, now, "code");
+                throw ApiException.invalid("wrong_code", "code");
+            }
+            if (!s.mfaEnabled()) {
+                staff.update(s.id(), "mfa_secret = :secret, mfa_enabled = true", new MapSqlParameterSource().addValue("secret", box.seal(secret)));
+                audit.record(s.id(), s.username(), "auth.mfa_registered", "staff", s.id(), Map.of());
+            }
         }
         staff.loginSucceeded(s.id(), step, now);
         Staff fresh = staff.byId(s.id()).orElseThrow();
@@ -189,7 +274,7 @@ public class AuthController {
         context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(principal, null, authorities));
         SecurityContextHolder.setContext(context);
         contexts.saveContext(context, request, response);
-        audit.record(s.id(), s.username(), "auth.signed_in", "staff", s.id(), Map.of());
+        audit.record(s.id(), s.username(), "auth.signed_in", "staff", s.id(), Map.of("via", byEmail ? "email" : "app"));
         return result(true, null);
     }
 
@@ -217,6 +302,32 @@ public class AuthController {
         if (s.failedLogins() + 1 >= props.login().maxFailures()) {
             audit.record(s.id(), s.username(), "auth.locked", "staff", s.id(), Map.of("until", lockUntil.toString()));
         }
+    }
+
+    private void checkEmailCodesAllowed(Staff s, Instant now) {
+        if (emailHint(s) == null) {
+            throw ApiException.conflict("email_codes_unavailable");
+        }
+        if (resets.resetByEmailSince(s.id(), now.minus(NO_EMAIL_CODE_AFTER_RESET))) {
+            throw ApiException.conflict("authenticator_needed_after_reset");
+        }
+    }
+
+    /** Where an email code would go, partly hidden (a***@bank.rw), or null when email codes are not offered. */
+    private String emailHint(Staff s) {
+        if (!props.login().emailCodes() || s.email() == null || s.email().isBlank()) {
+            return null;
+        }
+        String e = s.email().trim();
+        int at = e.indexOf('@');
+        return at < 1 ? "your email address" : e.charAt(0) + "***" + e.substring(at);
+    }
+
+    /** Not signed in yet: the next step, and whether a code by email is on offer. */
+    private Map<String, Object> step(Staff s) {
+        Map<String, Object> out = result(false, next(s));
+        out.put("email", emailHint(s));
+        return out;
     }
 
     private static String next(Staff s) {

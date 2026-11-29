@@ -7,7 +7,7 @@ export type Role = 'ADMIN' | 'FINANCE' | 'OPERATIONS' | 'AUDITOR' | 'COMPLIANCE'
 export const ROLES: Role[] = ['ADMIN', 'FINANCE', 'OPERATIONS', 'AUDITOR', 'COMPLIANCE', 'TELLER', 'HEAD_TELLER',
   'BRANCH_MANAGER', 'CREDIT_OFFICER', 'CREDIT_MANAGER'];
 
-export interface AuthState { signed_in: boolean; next: 'change_password' | 'mfa_setup' | 'mfa' | null }
+export interface AuthState { signed_in: boolean; next: 'change_password' | 'mfa_setup' | 'mfa' | null; email?: string | null }
 export interface BusinessDay { date: string; status: 'OPEN' | 'CLOSING' | 'CLOSED' }
 export interface Me {
   id: string; username: string; full_name: string; roles: Role[];
@@ -70,7 +70,8 @@ export class Api {
   login(username: string, password: string): Observable<AuthState> { return this.http.post<AuthState>('/api/auth/login', { username, password }); }
   changePassword(newPassword: string): Observable<AuthState> { return this.http.post<AuthState>('/api/auth/password', { new_password: newPassword }); }
   mfaSetup(): Observable<{ secret: string; uri: string }> { return this.http.get<{ secret: string; uri: string }>('/api/auth/mfa/setup'); }
-  mfa(code: string): Observable<AuthState> { return this.http.post<AuthState>('/api/auth/mfa', { code }); }
+  mfa(code: string, via: 'app' | 'email' = 'app'): Observable<AuthState> { return this.http.post<AuthState>('/api/auth/mfa', { code, via }); }
+  mfaEmail(): Observable<{ sent: boolean; email: string }> { return this.http.post<{ sent: boolean; email: string }>('/api/auth/mfa/email', {}); }
   forgot(username: string): Observable<{ sent: boolean }> { return this.http.post<{ sent: boolean }>('/api/auth/forgot', { username }); }
   resetWithLink(token: string, newPassword: string): Observable<{ done: boolean }> { return this.http.post<{ done: boolean }>('/api/auth/reset', { token, new_password: newPassword }); }
   logout(): Observable<AuthState> { return this.http.post<AuthState>('/api/auth/logout', {}); }

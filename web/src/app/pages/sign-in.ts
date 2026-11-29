@@ -5,7 +5,7 @@ import { Api, AuthState, problem } from '../core/api';
 import { Session } from '../core/session';
 import { message } from '../core/text';
 
-type Step = 'password' | 'change_password' | 'mfa_setup' | 'mfa' | 'forgot' | 'forgot_sent';
+type Step = 'password' | 'change_password' | 'mfa_setup' | 'mfa' | 'email_code' | 'forgot' | 'forgot_sent';
 
 /** Password, then (first time) a new password and an authenticator app, then the app's six-digit code. */
 @Component({
@@ -78,6 +78,10 @@ type Step = 'password' | 'change_password' | 'mfa_setup' | 'mfa' | 'forgot' | 'f
                 <label>Six-digit code<input class="code" name="code" [(ngModel)]="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label>
                 <button class="btn" type="submit" [disabled]="busy() || code.length !== 6">Confirm</button>
               </form>
+              @if (emailHint()) {
+                <p class="note">No smartphone?
+                  <button class="linkish" type="button" (click)="sendEmailCode()" [disabled]="busy()">Send a code to my email instead</button></p>
+              }
             }
             @case ('mfa') {
               <h1>Check your phone</h1>
@@ -89,6 +93,24 @@ type Step = 'password' | 'change_password' | 'mfa_setup' | 'mfa' | 'forgot' | 'f
                 </label>
                 <button class="btn" type="submit" [disabled]="busy() || code.length !== 6">Sign in</button>
               </form>
+              @if (emailHint()) {
+                <p class="note">No phone with you?
+                  <button class="linkish" type="button" (click)="sendEmailCode()" [disabled]="busy()">Send a code to my email instead</button></p>
+              }
+            }
+            @case ('email_code') {
+              <h1>Check your email</h1>
+              <p class="lead">We sent a six-digit code to <b>{{ emailHint() }}</b>. It works once, for 10 minutes.</p>
+              @if (error()) { <p class="alert error" role="alert">{{ error() }}</p> }
+              <form (ngSubmit)="verify()">
+                <label>Code from the email
+                  <div class="field"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg><input class="code" name="email-code" [(ngModel)]="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required autofocus></div>
+                </label>
+                <button class="btn" type="submit" [disabled]="busy() || code.length !== 6">Sign in</button>
+              </form>
+              <p class="note">No email yet? Check spam, or
+                <button class="linkish" type="button" (click)="sendEmailCode()" [disabled]="busy()">send a new code</button>.<br>
+                <button class="linkish" type="button" (click)="useApp()">Use my authenticator app instead</button></p>
             }
           }
         </div>
@@ -107,6 +129,8 @@ export class SignInPage implements OnInit {
   readonly qr = signal<string | null>(null);
   readonly secret = signal<string | null>(null);
   readonly show = signal(false);
+  readonly emailHint = signal<string | null>(null);
+  private appStep: Step = 'mfa';
   readonly year = new Date().getFullYear();
   username = '';
   password = '';
@@ -120,6 +144,28 @@ export class SignInPage implements OnInit {
 
   login(): void {
     this.run(this.api.login(this.username.trim(), this.password), () => { this.password = ''; });
+  }
+
+  /** A code by email in place of the app's (for staff without their phone). */
+  sendEmailCode(): void {
+    if (this.step() !== 'email_code') this.appStep = this.step();
+    this.busy.set(true);
+    this.error.set(null);
+    this.api.mfaEmail().subscribe({
+      next: (r) => { this.busy.set(false); this.emailHint.set(r.email); this.code = ''; this.step.set('email_code'); },
+      error: (e) => {
+        this.busy.set(false);
+        const p = problem(e);
+        if (p.code === 'sign_in_again' || p.code === 'locked') this.step.set('password');
+        this.error.set(message(p.code));
+      },
+    });
+  }
+
+  useApp(): void {
+    this.error.set(null);
+    this.code = '';
+    this.step.set(this.appStep);
   }
 
   startForgot(): void {
@@ -151,7 +197,7 @@ export class SignInPage implements OnInit {
   }
 
   verify(): void {
-    this.run(this.api.mfa(this.code.trim()), () => { this.code = ''; });
+    this.run(this.api.mfa(this.code.trim(), this.step() === 'email_code' ? 'email' : 'app'), () => { this.code = ''; });
   }
 
   private run(call: ReturnType<Api['login']>, after: () => void): void {
@@ -174,6 +220,7 @@ export class SignInPage implements OnInit {
       this.session.load().subscribe(() => location.assign('/'));
       return;
     }
+    this.emailHint.set(s.email ?? null);
     const next = s.next ?? 'password';
     this.step.set(next);
     if (next === 'mfa_setup' && !this.secret()) {
