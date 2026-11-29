@@ -15,7 +15,7 @@ import rw.corebanking.security.StaffPrincipal;
 public class CalendarApprovals {
 
     @Bean
-    public ApprovalHandler calendarSettings(ObjectProvider<CalendarSettings> calendar) {
+    public ApprovalHandler calendarSettingsApproval(ObjectProvider<CalendarSettings> calendar) {
         return handler(CalendarRequests.SETTINGS_KIND, (p, checker) -> {
             calendar.getObject().applySettings(p);
             return "settings";
@@ -23,7 +23,7 @@ public class CalendarApprovals {
     }
 
     @Bean
-    public ApprovalHandler calendarDay(ObjectProvider<CalendarSettings> calendar) {
+    public ApprovalHandler calendarDayApproval(ObjectProvider<CalendarSettings> calendar) {
         return handler(CalendarRequests.DAY_KIND, (p, checker) -> {
             calendar.getObject().applyDay(p);
             return p.get("date").asText();
@@ -32,7 +32,7 @@ public class CalendarApprovals {
 
     /** Checked again when approved: the processing date must not have moved, nor the system date fallen behind. */
     @Bean
-    public ApprovalHandler businessDateAhead(ObjectProvider<BusinessDateService> days) {
+    public ApprovalHandler businessDateAheadApproval(ObjectProvider<BusinessDateService> days) {
         return handler(CloseOfBusiness.AHEAD_KIND, (p, checker) -> days.getObject()
                 .close(checker.username(), LocalDate.parse(p.get("from").asText()), true, false).date().toString());
     }
