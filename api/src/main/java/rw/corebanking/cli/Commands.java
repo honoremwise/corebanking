@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
@@ -16,10 +17,15 @@ import java.util.UUID;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Component;
+import rw.corebanking.approval.ApprovalService;
 import rw.corebanking.common.ApiException;
+import rw.corebanking.customer.CustomerService;
+import rw.corebanking.customer.CustomerService.CustomerIn;
+import rw.corebanking.customer.CustomerService.OwnerIn;
 import rw.corebanking.gl.GlAccounts;
 import rw.corebanking.ledger.LedgerService;
 import rw.corebanking.security.Role;
+import rw.corebanking.security.StaffPrincipal;
 import rw.corebanking.staff.Staff;
 import rw.corebanking.staff.StaffRepository;
 import rw.corebanking.staff.StaffService;
@@ -42,14 +48,18 @@ public class Commands {
     private final NamedParameterJdbcTemplate jdbc;
     private final LedgerService ledger;
     private final GlAccounts accounts;
+    private final CustomerService customers;
+    private final ApprovalService approvals;
 
     public Commands(StaffService staffService, StaffRepository staff, NamedParameterJdbcTemplate jdbc, LedgerService ledger,
-                    GlAccounts accounts) {
+                    GlAccounts accounts, CustomerService customers, ApprovalService approvals) {
         this.staffService = staffService;
         this.staff = staff;
         this.jdbc = jdbc;
         this.ledger = ledger;
         this.accounts = accounts;
+        this.customers = customers;
+        this.approvals = approvals;
     }
 
     public int run(String[] args) {
@@ -123,8 +133,78 @@ public class Commands {
                             line("1500", "2500000000", null), line("3010", null, "20000000000"), line("3020", null, "8000000000"))));
             System.out.println("Demo opening balances posted.");
         }
+        int opened = seedCustomers();
+        if (opened > 0) {
+            System.out.println("Demo customers: " + opened + " (some approved by compliance, some waiting).");
+        }
         System.out.println("Demo bank ready.");
         return 0;
+    }
+
+    /**
+     * Made-up customers, opened by customer.service through the same checks as the screens, most of them approved by
+     * compliance; two are left waiting so the approval can be tried. Only once: not if customer.service has opened any.
+     */
+    public int seedCustomers() {
+        Optional<Staff> officer = staff.byUsername("customer.service");
+        Optional<Staff> compliance = staff.byUsername("compliance");
+        if (officer.isEmpty() || compliance.isEmpty()) {
+            return 0;
+        }
+        Integer existing = jdbc.queryForObject("SELECT count(*) FROM customers WHERE created_by = :id",
+                Map.of("id", officer.get().id()), Integer.class);
+        if (existing == null || existing > 0) {
+            return 0;
+        }
+        StaffPrincipal maker = officer.get().principal();
+        StaffPrincipal checker = compliance.get().principal();
+        List<Object[]> demo = List.of(
+                new Object[] {person("Aline", "Uwase", "1990-05-01", "F", "RW", "NATIONAL_ID", "1199070012345012", null,
+                        "Teacher", "0788 123 456", "Kigali City", "Gasabo", "Kimironko", "Salary", "800000", false, null), true},
+                new Object[] {person("Jean Claude", "Niyonzima", "1985-02-14", "M", "RW", "NATIONAL_ID", "1198580023456023", null,
+                        "Hardware trader", "0722 555 101", "Kigali City", "Kicukiro", "Niboye", "Business income", "65000000", false, null), true},
+                new Object[] {person("Samuel", "Okello", "1988-09-30", "M", "UG", "PASSPORT", "B1234567", "2031-06-30",
+                        "Engineer", "+256 772 123 456", "Western", "Rubavu", "Gisenyi", "Salary", "2500000", false, null), true},
+                new Object[] {person("Diane", "Mukeshimana", "1978-11-08", "F", "RW", "NATIONAL_ID", "1197870034567034", null,
+                        "District mayor", "0733 444 202", "Southern", "Huye", "Ngoma", "Salary and allowances", "3000000", true,
+                        "Mayor of a district since 2021 (made up)"), false},
+                new Object[] {company("Inzira Logistics Ltd", "Inzira", "100234567", "108345672", "2019-03-14", "Transport and logistics",
+                        "0788 900 300", "Kigali City", "Gasabo", "Remera", "Trading income", "120000000",
+                        List.of(owner("Jean Bosco Habimana", "RW", "NATIONAL_ID", "1198280045678045", "1982-07-02", "60"),
+                                owner("Mary Achieng", "KE", "PASSPORT", "AK4471923", "1987-11-20", "40"))), true},
+                new Object[] {company("Akagera Agro Ltd", null, "100987654", "109876543", "2022-08-01", "Agriculture",
+                        "0789 111 222", "Eastern", "Kayonza", "Mukarange", "Sale of produce", "15000000",
+                        List.of(owner("Eric Ndayisaba", "RW", "NATIONAL_ID", "1199180056789056", "1991-04-17", "100"))), false});
+        int n = 0;
+        for (Object[] d : demo) {
+            CustomerService.Opened o = customers.open((CustomerIn) d[0], maker);
+            if ((Boolean) d[1]) {
+                approvals.approve(o.approvalId(), checker);
+            }
+            n++;
+        }
+        return n;
+    }
+
+    private static CustomerIn person(String first, String last, String born, String sex, String nationality, String idType,
+                                     String idNumber, String idExpiry, String occupation, String phone, String province,
+                                     String district, String sector, String funds, String turnover, boolean pep, String pepDetails) {
+        return new CustomerIn("INDIVIDUAL", null, first, last, null, LocalDate.parse(born), sex, nationality, idType, idNumber,
+                idExpiry == null ? null : LocalDate.parse(idExpiry), occupation, null, null, null, null, null, null, null,
+                phone, first.toLowerCase().replace(" ", ".") + "." + last.toLowerCase() + "@example.rw", "RW", province, district,
+                sector, null, null, null, funds, new BigDecimal(turnover), pep, pepDetails, List.of());
+    }
+
+    private static CustomerIn company(String legal, String trading, String rdb, String tin, String incorporated, String industry,
+                                      String phone, String province, String district, String sector, String funds, String turnover,
+                                      List<OwnerIn> owners) {
+        return new CustomerIn("COMPANY", null, null, null, null, null, null, null, null, null, null, null, null, legal, trading,
+                rdb, tin, LocalDate.parse(incorporated), industry, phone, null, "RW", province, district, sector, null, null, null,
+                funds, new BigDecimal(turnover), false, null, owners);
+    }
+
+    private static OwnerIn owner(String name, String nationality, String idType, String idNumber, String born, String percent) {
+        return new OwnerIn(name, nationality, idType, idNumber, LocalDate.parse(born), new BigDecimal(percent), false);
     }
 
     private LedgerService.Line line(String code, String debit, String credit) {
