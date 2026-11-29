@@ -35,8 +35,8 @@ class SafeguardsTest extends BaseTest {
     void theServerSignsInWithALoginThatCannotRewriteHistory() {
         assertThat(guard.canRewriteHistory()).isFalse();
         assertThatThrownBy(() -> jdbc.update("ALTER TABLE journal_lines DISABLE TRIGGER journal_lines_append_only", Map.of()))
-                .hasMessageContaining("owner");
-        assertThatThrownBy(() -> jdbc.update("TRUNCATE audit_log", Map.of())).hasMessageContaining("permission denied");
+                .rootCause().hasMessageContaining("must be owner");
+        assertThatThrownBy(() -> jdbc.update("TRUNCATE audit_log", Map.of())).rootCause().hasMessageContaining("permission denied");
     }
 
     @Test
