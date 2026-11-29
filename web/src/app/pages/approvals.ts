@@ -12,7 +12,7 @@ interface StoredLine { gl_code: string; debit: string | null; credit: string | n
   imports: [FormsModule, RouterLink],
   template: `
     <div class="page-head">
-      <div><h1>Approvals</h1><p class="muted">A second person approves every manual journal and reversal before it is posted.</p></div>
+      <div><h1>Approvals</h1><p class="muted">A second person approves every manual journal, reversal and new customer.</p></div>
       <select [(ngModel)]="status" (ngModelChange)="load()" aria-label="Show">
         <option value="PENDING">Waiting</option><option value="APPROVED">Approved</option>
         <option value="REJECTED">Rejected</option><option value="CANCELLED">Withdrawn</option><option value="">All</option>
@@ -41,7 +41,14 @@ interface StoredLine { gl_code: string; debit: string | null; credit: string | n
             </table>
           </div>
         }
-        @if (a.result_ref) { <p class="small" style="margin-top:10px">Posted as <a class="ref" [routerLink]="['/journal', a.result_ref]">{{ a.result_ref }}</a> · approved by {{ a.checker_name }}</p> }
+        @if (a.kind === 'CUSTOMER_ONBOARDING') {
+          <p class="small">
+            <a [routerLink]="['/customers', a.payload['customer_id']]">Open the customer's record</a> to check their KYC before deciding.
+            @for (r of reasons(a); track r) { <span class="tag warn" style="margin-left:6px">{{ r }}</span> }
+          </p>
+        }
+        @if (a.result_ref && a.kind === 'CUSTOMER_ONBOARDING') { <p class="small" style="margin-top:10px">Customer <span class="ref">{{ a.result_ref }}</span> is active · approved by {{ a.checker_name }}</p> }
+        @else if (a.result_ref) { <p class="small" style="margin-top:10px">Posted as <a class="ref" [routerLink]="['/journal', a.result_ref]">{{ a.result_ref }}</a> · approved by {{ a.checker_name }}</p> }
         @if (a.reason) { <p class="small" style="margin-top:10px">{{ a.status === 'CANCELLED' ? 'Withdrawn' : 'Rejected by ' + a.checker_name }}: {{ a.reason }}</p> }
         @if (a.status === 'PENDING') {
           <div class="actions">
@@ -52,7 +59,7 @@ interface StoredLine { gl_code: string; debit: string | null; credit: string | n
                 <button class="btn ghost" type="button" (click)="rejecting.set(null)">Cancel</button>
               } @else {
                 <button class="btn ghost" type="button" (click)="rejecting.set(a.id); reason = ''">Reject…</button>
-                <button class="btn" type="button" (click)="approve(a)" [disabled]="busy()">Approve and post</button>
+                <button class="btn" type="button" (click)="approve(a)" [disabled]="busy()">{{ a.kind === 'CUSTOMER_ONBOARDING' ? 'Approve customer' : 'Approve and post' }}</button>
               }
             } @else if (a.mine) {
               <span class="muted small">Waiting for another officer.</span>
@@ -91,7 +98,11 @@ export class ApprovalsPage implements OnInit {
   }
 
   kindName(kind: string): string {
-    return ({ MANUAL_JOURNAL: 'Manual journal', REVERSAL: 'Reversal' } as Record<string, string>)[kind] ?? kind;
+    return ({ MANUAL_JOURNAL: 'Manual journal', REVERSAL: 'Reversal', CUSTOMER_ONBOARDING: 'New customer' } as Record<string, string>)[kind] ?? kind;
+  }
+
+  reasons(a: Approval): string[] {
+    return (a.payload['risk_reasons'] as string[] | undefined) ?? [];
   }
 
   statusName(status: string): string {

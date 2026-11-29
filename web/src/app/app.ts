@@ -20,6 +20,13 @@ import { ROLE_NAMES } from './core/text';
           </div>
           <a routerLink="/" routerLinkActive="on" [routerLinkActiveOptions]="{ exact: true }">Home</a>
           <a routerLink="/approvals" routerLinkActive="on">Approvals @if (pending()) { <span class="count">{{ pending() }}</span> }</a>
+          @if (session.has('CUSTOMER_SERVICE', 'COMPLIANCE', 'BRANCH_MANAGER', 'TELLER', 'HEAD_TELLER', 'CREDIT_OFFICER', 'CREDIT_MANAGER', 'AUDITOR')) {
+            <p class="group">Customers</p>
+            <a routerLink="/customers" routerLinkActive="on" [routerLinkActiveOptions]="{ exact: true }">Customers</a>
+            @if (session.has('CUSTOMER_SERVICE', 'BRANCH_MANAGER', 'COMPLIANCE')) {
+              <a routerLink="/customers/new" routerLinkActive="on">Open a customer</a>
+            }
+          }
           @if (session.has('FINANCE', 'AUDITOR')) {
             <p class="group">General ledger</p>
             <a routerLink="/journal" routerLinkActive="on">Journal</a>

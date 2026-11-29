@@ -13,8 +13,10 @@ public enum Role {
     OPERATIONS,
     /** Reads everything, including the audit log; changes nothing. */
     AUDITOR,
-    /** Customers, KYC reviews, AML alerts (later phases). */
+    /** Approves new customers (KYC), reviews high-risk customers; AML alerts in later phases. */
     COMPLIANCE,
+    /** Opens customers (their KYC goes to compliance for approval); accounts in the next phase. */
+    CUSTOMER_SERVICE,
     TELLER,
     HEAD_TELLER,
     BRANCH_MANAGER,

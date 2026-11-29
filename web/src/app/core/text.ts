@@ -13,6 +13,26 @@ const MESSAGES: Record<string, string> = {
   email_code_expired: 'This code has expired or was tried too many times. Send a new one.',
   email_codes_unavailable: 'Codes by email are not available for this account. Use your authenticator app.',
   authenticator_needed_after_reset: 'Your password was just reset by email: for 24 hours, sign in with your authenticator app (or ask an administrator).',
+  required: 'This is required.',
+  too_young: 'Customers must be 18 or older (accounts for minors, with a guardian, come later).',
+  invalid_national_id: 'A Rwandan national ID has 16 digits.',
+  national_id_birth_year: 'Digits 2 to 5 of the national ID should be the year of birth.',
+  invalid_document_number: 'Use 5 to 20 letters and digits.',
+  invalid_id_type: 'Choose the type of identity document.',
+  id_expired: 'This document has expired.',
+  invalid_phone: 'Use a Rwandan mobile number (07…) or an international number starting with +.',
+  invalid_email: 'This email address does not look right.',
+  invalid_country: 'Choose a country.',
+  invalid_tin: 'A TIN has 9 digits.',
+  pep_details_required: 'Say what makes this person politically exposed (role, since when).',
+  owners_required: 'A company needs at least one beneficial owner.',
+  owners_only_for_companies: 'Only companies have beneficial owners.',
+  ownership_over_100: 'Ownership adds up to more than 100%.',
+  invalid_percent: 'Ownership is a percentage above 0 and up to 100.',
+  too_many_owners: 'At most 20 owners.',
+  branch_required: 'Choose the branch.',
+  duplicate_customer: 'A customer with this document or registration number already exists.',
+  customer_not_pending: 'This customer is no longer waiting for approval.',
   reset_link_invalid: 'This link has expired or was already used. Ask for a new one.',
   forbidden: 'Your role does not allow this.',
   offline: 'Nezal Corebanking cannot be reached. Check your connection and try again.',
@@ -53,7 +73,7 @@ export function message(code: string | null | undefined): string {
 }
 
 export const ROLE_NAMES: Record<string, string> = {
-  ADMIN: 'Administrator', FINANCE: 'Finance', OPERATIONS: 'Operations', AUDITOR: 'Internal audit', COMPLIANCE: 'Compliance',
+  ADMIN: 'Administrator', FINANCE: 'Finance', OPERATIONS: 'Operations', AUDITOR: 'Internal audit', COMPLIANCE: 'Compliance', CUSTOMER_SERVICE: 'Customer service',
   TELLER: 'Teller', HEAD_TELLER: 'Head teller', BRANCH_MANAGER: 'Branch manager', CREDIT_OFFICER: 'Credit officer', CREDIT_MANAGER: 'Credit manager',
 };
 
@@ -62,7 +82,8 @@ export const ROLE_DUTIES: Record<string, string> = {
   FINANCE: 'Chart of accounts, manual journals and their approval, reports.',
   OPERATIONS: 'Closes the business day.',
   AUDITOR: 'Reads everything, including the audit log. Changes nothing; holds no other role.',
-  COMPLIANCE: 'Customers, KYC and AML (next phase).',
+  COMPLIANCE: 'Approves new customers and their KYC; AML later.',
+  CUSTOMER_SERVICE: 'Opens customers (approved by compliance).',
   TELLER: 'Cash in and out (later phase).', HEAD_TELLER: 'Vault and tills (later phase).',
   BRANCH_MANAGER: 'Branch approvals (later phase).', CREDIT_OFFICER: 'Loan applications (later phase).', CREDIT_MANAGER: 'Loan approvals (later phase).',
 };

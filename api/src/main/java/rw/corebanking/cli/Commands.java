@@ -90,7 +90,9 @@ public class Commands {
             new Object[] {"finance.maker", "Aline Uwase (finance, demo)", EnumSet.of(Role.FINANCE)},
             new Object[] {"finance.checker", "Eric Nkurunziza (finance, demo)", EnumSet.of(Role.FINANCE)},
             new Object[] {"operations", "Diane Mukamana (operations, demo)", EnumSet.of(Role.OPERATIONS)},
-            new Object[] {"auditor", "Jean Habimana (internal audit, demo)", EnumSet.of(Role.AUDITOR)});
+            new Object[] {"auditor", "Jean Habimana (internal audit, demo)", EnumSet.of(Role.AUDITOR)},
+            new Object[] {"customer.service", "Grace Ingabire (customer service, demo)", EnumSet.of(Role.CUSTOMER_SERVICE)},
+            new Object[] {"compliance", "Patrick Mugisha (compliance, demo)", EnumSet.of(Role.COMPLIANCE)});
 
     /** Made-up branches, staff and opening balances, for a demonstration. Run again, it adds what is missing. */
     @SuppressWarnings("unchecked")

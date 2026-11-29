@@ -2,9 +2,9 @@ import { HttpClient, HttpErrorResponse, HttpInterceptorFn, HttpParams } from '@a
 import { Injectable, inject } from '@angular/core';
 import { Observable, catchError, throwError } from 'rxjs';
 
-export type Role = 'ADMIN' | 'FINANCE' | 'OPERATIONS' | 'AUDITOR' | 'COMPLIANCE' | 'TELLER' | 'HEAD_TELLER'
+export type Role = 'ADMIN' | 'FINANCE' | 'OPERATIONS' | 'AUDITOR' | 'COMPLIANCE' | 'CUSTOMER_SERVICE' | 'TELLER' | 'HEAD_TELLER'
   | 'BRANCH_MANAGER' | 'CREDIT_OFFICER' | 'CREDIT_MANAGER';
-export const ROLES: Role[] = ['ADMIN', 'FINANCE', 'OPERATIONS', 'AUDITOR', 'COMPLIANCE', 'TELLER', 'HEAD_TELLER',
+export const ROLES: Role[] = ['ADMIN', 'FINANCE', 'OPERATIONS', 'AUDITOR', 'COMPLIANCE', 'CUSTOMER_SERVICE', 'TELLER', 'HEAD_TELLER',
   'BRANCH_MANAGER', 'CREDIT_OFFICER', 'CREDIT_MANAGER'];
 
 export interface AuthState { signed_in: boolean; next: 'change_password' | 'mfa_setup' | 'mfa' | null; email?: string | null }
@@ -42,6 +42,33 @@ export interface Approval {
 }
 export interface TrialLine { code: string; name: string; type: string; currency: string; debit: string; credit: string; balance: string }
 export interface TrialBalance { as_of: string; lines: TrialLine[]; totals: { currency: string; debit: string; credit: string; balanced: boolean }[] }
+export type Risk = 'LOW' | 'MEDIUM' | 'HIGH';
+export type CustomerStatus = 'PENDING' | 'ACTIVE' | 'REJECTED' | 'CLOSED';
+export interface CustomerRow {
+  id: string; number: string; type: 'INDIVIDUAL' | 'COMPANY'; status: CustomerStatus; display_name: string; id_number: string | null;
+  registration_number: string | null; phone: string | null; risk_rating: Risk; pep: boolean; kyc_review_due: string | null;
+  branch_code: string; created_at: string;
+}
+export interface OwnerInput {
+  full_name: string; nationality: string; id_type: string; id_number: string; date_of_birth: string | null; ownership_percent: string; pep: boolean;
+}
+export interface CustomerInput {
+  type: 'INDIVIDUAL' | 'COMPANY'; branch_id: string | null;
+  first_name: string | null; last_name: string | null; other_names: string | null; date_of_birth: string | null; gender: string | null;
+  nationality: string | null; id_type: string | null; id_number: string | null; id_expiry: string | null; occupation: string | null; employer: string | null;
+  legal_name: string | null; trading_name: string | null; registration_number: string | null; tin: string | null; incorporation_date: string | null; industry: string | null;
+  phone: string | null; email: string | null; country: string; province: string | null; district: string | null; sector: string | null;
+  cell: string | null; village: string | null; street: string | null;
+  source_of_funds: string; expected_monthly_turnover: string | null; pep: boolean; pep_details: string | null; beneficial_owners: OwnerInput[];
+}
+/** A customer's full record: every column, plus owners and the onboarding decision. */
+export type Customer = Record<string, unknown> & {
+  id: string; number: string; type: 'INDIVIDUAL' | 'COMPANY'; status: CustomerStatus; display_name: string; risk_rating: Risk;
+  risk_reasons: string[]; pep: boolean; branch_code: string; branch_name: string; created_by_name: string; approved_by_name: string | null;
+  created_at: string; approved_at: string | null; kyc_review_due: string | null; rejection_reason: string | null;
+  beneficial_owners: (OwnerInput & { ownership_percent: string })[];
+  approval: { id: string; status: string; checker_name: string | null; decided_at: string | null; reason: string | null } | null;
+};
 export interface AuditLine { id: number; at: string; username: string | null; action: string; entity: string | null; entity_id: string | null; details: Record<string, unknown>; ip: string | null }
 
 /** The code and field of a refusal from the core, e.g. { code: 'not_balanced', field: 'lines' }. */
@@ -118,6 +145,15 @@ export class Api {
     return this.http.post<{ approval_id: string }>(`/api/journal/${encodeURIComponent(ref)}/reverse`, { reason });
   }
   trialBalance(date?: string): Observable<TrialBalance> { return this.http.get<TrialBalance>('/api/reports/trial-balance', { params: params({ date }) }); }
+
+  // Customers
+  customers(f: { q?: string; status?: string; page?: number }): Observable<Page<CustomerRow>> {
+    return this.http.get<Page<CustomerRow>>('/api/customers', { params: params(f) });
+  }
+  customer(id: string): Observable<Customer> { return this.http.get<Customer>(`/api/customers/${id}`); }
+  openCustomer(c: CustomerInput): Observable<{ id: string; number: string; status: string; risk_rating: Risk; approval_id: string }> {
+    return this.http.post<{ id: string; number: string; status: string; risk_rating: Risk; approval_id: string }>('/api/customers', c);
+  }
 
   // Approvals and audit
   approvals(status?: string): Observable<Approval[]> { return this.http.get<Approval[]>('/api/approvals', { params: params({ status }) }); }

@@ -112,6 +112,7 @@ public class ApprovalService {
                 """, new MapSqlParameterSource().addValue("id", id).addValue("status", withdraw ? "CANCELLED" : "REJECTED")
                 .addValue("checker", withdraw ? null : by.id()).addValue("name", by.fullName())
                 .addValue("reason", reason == null || reason.isBlank() ? null : reason.trim()));
+        handlers.get(row.kind()).rejected(read(row.payload()), reason == null ? null : reason.trim(), withdraw);
         audit.record(withdraw ? "approval.cancelled" : "approval.rejected", "approval", id, Map.of("kind", row.kind()));
         return get(id, by);
     }

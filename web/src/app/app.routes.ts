@@ -1,9 +1,11 @@
 import { Routes } from '@angular/router';
+import { Role } from './core/api';
 import { onlyFor, signedIn } from './core/session';
 import { ApprovalsPage } from './pages/approvals';
 import { AuditPage } from './pages/audit';
 import { BranchesPage } from './pages/branches';
 import { ChartPage } from './pages/chart';
+import { CustomerPage, CustomersPage, NewCustomerPage } from './pages/customers';
 import { HomePage } from './pages/home';
 import { EntryPage, JournalPage, NewJournalPage } from './pages/journal';
 import { ResetPasswordPage } from './pages/reset-password';
@@ -11,11 +13,16 @@ import { SignInPage } from './pages/sign-in';
 import { StaffPage } from './pages/staff';
 import { TrialBalancePage } from './pages/trial-balance';
 
+const CUSTOMER_READERS: Role[] = ['CUSTOMER_SERVICE', 'COMPLIANCE', 'BRANCH_MANAGER', 'TELLER', 'HEAD_TELLER', 'CREDIT_OFFICER', 'CREDIT_MANAGER', 'AUDITOR'];
+
 export const routes: Routes = [
   { path: 'sign-in', component: SignInPage },
   { path: 'reset-password', component: ResetPasswordPage },
   { path: '', component: HomePage, canActivate: [signedIn] },
   { path: 'approvals', component: ApprovalsPage, canActivate: [signedIn] },
+  { path: 'customers', component: CustomersPage, canActivate: [signedIn, onlyFor(...CUSTOMER_READERS)] },
+  { path: 'customers/new', component: NewCustomerPage, canActivate: [signedIn, onlyFor('CUSTOMER_SERVICE', 'BRANCH_MANAGER', 'COMPLIANCE')] },
+  { path: 'customers/:id', component: CustomerPage, canActivate: [signedIn, onlyFor(...CUSTOMER_READERS)] },
   { path: 'journal', component: JournalPage, canActivate: [signedIn, onlyFor('FINANCE', 'AUDITOR')] },
   { path: 'journal/new', component: NewJournalPage, canActivate: [signedIn, onlyFor('FINANCE')] },
   { path: 'journal/:ref', component: EntryPage, canActivate: [signedIn, onlyFor('FINANCE', 'AUDITOR')] },

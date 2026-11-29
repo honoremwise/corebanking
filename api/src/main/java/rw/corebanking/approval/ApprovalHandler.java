@@ -15,4 +15,8 @@ public interface ApprovalHandler {
 
     /** Makes the change; returns a reference to what it made (e.g. a journal entry's reference). */
     String apply(JsonNode payload, UUID makerId, StaffPrincipal checker);
+
+    /** Called when the request is rejected or withdrawn, to release what it held (e.g. a customer being opened). */
+    default void rejected(JsonNode payload, String reason, boolean withdrawn) {
+    }
 }
