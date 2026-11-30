@@ -2,15 +2,12 @@ import { HttpClient, HttpErrorResponse, HttpInterceptorFn, HttpParams } from '@a
 import { Injectable, inject } from '@angular/core';
 import { Observable, catchError, throwError } from 'rxjs';
 
-export type Role = 'ADMIN' | 'FINANCE' | 'OPERATIONS' | 'AUDITOR' | 'COMPLIANCE' | 'CUSTOMER_SERVICE' | 'TELLER' | 'HEAD_TELLER'
-  | 'BRANCH_MANAGER' | 'CREDIT_OFFICER' | 'CREDIT_MANAGER';
-export const ROLES: Role[] = ['ADMIN', 'FINANCE', 'OPERATIONS', 'AUDITOR', 'COMPLIANCE', 'CUSTOMER_SERVICE', 'TELLER', 'HEAD_TELLER',
-  'BRANCH_MANAGER', 'CREDIT_OFFICER', 'CREDIT_MANAGER'];
+export type Role = string;
 
 export interface AuthState { signed_in: boolean; next: 'change_password' | 'mfa_setup' | 'mfa' | null; email?: string | null }
 export interface BusinessDay { date: string; status: 'OPEN' | 'CLOSING' | 'CLOSED' }
 export interface Me {
-  id: string; username: string; full_name: string; roles: Role[];
+  id: string; username: string; full_name: string; roles: Role[]; permissions: string[];
   branch: { id: string; code: string; name: string } | null;
   bank_name: string; base_currency: string; business_date: BusinessDay; system_time: string; test_mode: boolean;
 }
@@ -247,6 +244,12 @@ export class Api {
     return this.http.post<{ approval_id: string }>(`/api/account-entries/${encodeURIComponent(ref)}/reverse`, { reason });
   }
 
+  // Roles and permissions
+  roles(): Observable<RoleDef[]> { return this.http.get<RoleDef[]>('/api/roles'); }
+  permissions(): Observable<PermissionDef[]> { return this.http.get<PermissionDef[]>('/api/permissions'); }
+  newRole(r: RoleIn): Observable<{ approval_id: string }> { return this.http.post<{ approval_id: string }>('/api/roles', r); }
+  changeRole(code: string, r: RoleIn): Observable<{ approval_id: string }> { return this.http.put<{ approval_id: string }>(`/api/roles/${code}`, r); }
+
   // Loans
   loanProducts(): Observable<LoanProduct[]> { return this.http.get<LoanProduct[]>('/api/loan-products'); }
   newLoanProduct(p: Record<string, unknown>): Observable<{ approval_id: string }> { return this.http.post<{ approval_id: string }>('/api/loan-products', p); }
@@ -348,6 +351,9 @@ export class Api {
   }
 }
 
+export interface RoleDef { code: string; name: string; description: string | null; built_in: boolean; active: boolean; staff: number; permissions: string[] }
+export interface PermissionDef { code: string; group: string; label: string; kind: 'VIEW' | 'ACT' | 'APPROVE' | 'ADMIN' }
+export interface RoleIn { code?: string; name: string; description: string | null; permissions: string[]; active: boolean }
 export interface LoanProduct {
   id: string; code: string; name: string; method: 'ANNUITY' | 'DECLINING' | 'FLAT'; interest_rate: string; min_amount: string; max_amount: string;
   min_term: number; max_term: number; grace_months: number; fee_percent: string; status: string;

@@ -21,7 +21,7 @@ public class TellerController {
     }
 
     @GetMapping("/api/teller")
-    @PreAuthorize("hasAnyRole('TELLER', 'HEAD_TELLER', 'BRANCH_MANAGER', 'AUDITOR')")
+    @PreAuthorize("hasAuthority('teller.view')")
     public Map<String, Object> desk() {
         return tellers.desk(CurrentStaff.get());
     }
@@ -29,35 +29,35 @@ public class TellerController {
     public record AmountIn(BigDecimal amount, String direction, BigDecimal counted) {}
 
     @PostMapping("/api/teller/till/open")
-    @PreAuthorize("hasAnyRole('TELLER', 'HEAD_TELLER')")
+    @PreAuthorize("hasAuthority('teller.till')")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> open(@RequestBody AmountIn in) {
         return Map.of("approval_id", tellers.requestOpen(in.amount(), CurrentStaff.get()));
     }
 
     @PostMapping("/api/teller/till/close")
-    @PreAuthorize("hasAnyRole('TELLER', 'HEAD_TELLER')")
+    @PreAuthorize("hasAuthority('teller.till')")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> close(@RequestBody AmountIn in) {
         return Map.of("approval_id", tellers.requestClose(in.counted(), CurrentStaff.get()));
     }
 
     @PostMapping("/api/teller/deposit")
-    @PreAuthorize("hasAnyRole('TELLER', 'HEAD_TELLER')")
+    @PreAuthorize("hasAuthority('teller.cash')")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> deposit(@RequestBody TellerService.CashIn in) {
         return tellers.cash(true, in, CurrentStaff.get());
     }
 
     @PostMapping("/api/teller/withdrawal")
-    @PreAuthorize("hasAnyRole('TELLER', 'HEAD_TELLER')")
+    @PreAuthorize("hasAuthority('teller.cash')")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> withdrawal(@RequestBody TellerService.CashIn in) {
         return tellers.cash(false, in, CurrentStaff.get());
     }
 
     @PostMapping("/api/teller/vault")
-    @PreAuthorize("hasRole('HEAD_TELLER')")
+    @PreAuthorize("hasAuthority('teller.vault')")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> vault(@RequestBody AmountIn in) {
         return Map.of("approval_id", tellers.requestVault(in.direction(), in.amount(), CurrentStaff.get()));

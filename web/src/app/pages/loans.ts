@@ -47,7 +47,7 @@ const clean = (v: string | number | null | undefined) => String(v ?? '').replace
       </section>
     }
 
-    @if (session.has('CREDIT_OFFICER')) {
+    @if (session.can('loan.apply')) {
       <section class="sheet">
         <h2>New application</h2>
         <form class="grid" (ngSubmit)="apply()">
@@ -102,7 +102,7 @@ const clean = (v: string | number | null | undefined) => String(v ?? '').replace
             <td class="num small">{{ fmt(p.min_amount) }} – {{ fmt(p.max_amount) }}</td><td class="num">{{ p.min_term }}–{{ p.max_term }} m</td>
             <td class="num">{{ p.grace_months }} m</td><td class="num">{{ p.fee_percent }}%</td></tr>
         } @empty { <tr><td colspan="8" class="muted">No loan products yet.</td></tr> }</tbody></table></div>
-      @if (session.has('FINANCE')) {
+      @if (session.can('loan.product.manage')) {
         <h2 style="margin-top:16px">New loan product</h2>
         <form class="grid" (ngSubmit)="newProduct()">
           <label>Code<input name="pcode" [(ngModel)]="np.code" maxlength="20" required></label>
@@ -129,10 +129,10 @@ const clean = (v: string | number | null | undefined) => String(v ?? '').replace
         <thead><tr><th>Class</th><th class="num">From (days past due)</th><th class="num">Provision (%)</th></tr></thead>
         <tbody>@for (k of classes(); track k.code) {
           <tr><td>{{ k.name }}</td>
-            <td class="num">@if (session.has('FINANCE')) { <input class="num" style="width:90px" [name]="'d' + k.code" [(ngModel)]="k.min_days_past_due"> } @else { {{ k.min_days_past_due }} }</td>
-            <td class="num">@if (session.has('FINANCE')) { <input class="num" style="width:90px" [name]="'p' + k.code" [(ngModel)]="k.provision_percent"> } @else { {{ k.provision_percent }} }</td></tr>
+            <td class="num">@if (session.can('loan.classes.change')) { <input class="num" style="width:90px" [name]="'d' + k.code" [(ngModel)]="k.min_days_past_due"> } @else { {{ k.min_days_past_due }} }</td>
+            <td class="num">@if (session.can('loan.classes.change')) { <input class="num" style="width:90px" [name]="'p' + k.code" [(ngModel)]="k.provision_percent"> } @else { {{ k.provision_percent }} }</td></tr>
         }</tbody></table></div>
-      @if (session.has('FINANCE')) { <button class="btn ghost" type="button" style="margin-top:8px" (click)="saveClasses()" [disabled]="busy()">Ask to change</button> }
+      @if (session.can('loan.classes.change')) { <button class="btn ghost" type="button" style="margin-top:8px" (click)="saveClasses()" [disabled]="busy()">Ask to change</button> }
     </section>
   `,
 })
@@ -268,14 +268,14 @@ export class LoansPage implements OnInit {
             <dt>Days past due</dt><dd>{{ l.days_past_due }} · {{ l.class_name }}</dd>
             <dt>Provision</dt><dd>{{ fmt(l.provision) }} RWF</dd>
           </dl>
-          @if (l.status === 'ACTIVE' && session.has('CREDIT_OFFICER', 'CUSTOMER_SERVICE', 'TELLER', 'HEAD_TELLER', 'BRANCH_MANAGER')) {
+          @if (l.status === 'ACTIVE' && session.can('loan.repay')) {
             <form class="row" style="margin-top:12px" (ngSubmit)="repay()">
               <label>Repay from the account (RWF)<input name="ramt" class="num" [(ngModel)]="amt" inputmode="decimal" required></label>
               <button class="btn" type="submit" style="align-self:flex-end" [disabled]="busy()">Repay</button>
             </form>
             <p class="muted small">Pays due interest, then due principal; anything more shortens the loan from the last instalment.</p>
           }
-          @if (l.status === 'ACTIVE' && session.has('CREDIT_MANAGER')) {
+          @if (l.status === 'ACTIVE' && session.can('loan.write_off')) {
             <form class="row" style="margin-top:12px" (ngSubmit)="writeOff()">
               <label>Write-off reason<input name="wr" [(ngModel)]="reason" maxlength="200" required></label>
               <button class="btn danger" type="submit" style="align-self:flex-end" [disabled]="busy()">Ask to write off</button>

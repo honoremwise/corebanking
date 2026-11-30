@@ -6,7 +6,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.math.BigDecimal;
-import java.util.EnumSet;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
@@ -19,7 +18,7 @@ class TellerTest extends AccountTestSupport {
 
     Staff at(UUID branch, Role role) {
         String u = "t" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
-        return staffService.create(u, "Test " + u, null, branch, EnumSet.of(role), PASSWORD, false, "test");
+        return staffService.create(u, "Test " + u, null, branch, java.util.Set.of(role.name()), PASSWORD, false, "test");
     }
 
     String vault(Staff s) throws Exception {

@@ -36,13 +36,13 @@ import { ROLE_DUTIES, ROLE_NAMES } from '../core/text';
       <section class="sheet">
         <h2>Your roles</h2>
         @for (r of me.roles; track r) {
-          <p><strong>{{ names[r] }}</strong> <span class="muted">· {{ duties[r] }}</span></p>
+          <p><strong>{{ (names[r] ?? r) }}</strong> <span class="muted">· {{ (duties[r] ?? '') }}</span></p>
         } @empty {
           <p class="muted">You have no role yet: ask an administrator.</p>
         }
       </section>
 
-      @if (session.has('OPERATIONS')) {
+      @if (session.can('cob.run')) {
         <section class="sheet">
           <h2>Close of business</h2>
           <p class="muted">Processing date {{ me.business_date.date }}. Close it, and keep the bank's working days and holidays, on the Close of business page.</p>

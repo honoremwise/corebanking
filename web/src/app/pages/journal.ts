@@ -11,7 +11,7 @@ import { amount, message, sum } from '../core/text';
   template: `
     <div class="page-head">
       <div><h1>Journal</h1><p class="muted">Every posted entry, newest first. Entries are never changed: a mistake is reversed.</p></div>
-      @if (session.has('FINANCE')) { <a class="btn" routerLink="/journal/new">New manual journal</a> }
+      @if (session.can('journal.post')) { <a class="btn" routerLink="/journal/new">New manual journal</a> }
     </div>
     <form class="row" (ngSubmit)="search(1)" style="margin-bottom:14px">
       <input name="q" [(ngModel)]="q" placeholder="Reference or description" aria-label="Reference or description" style="flex:1;min-width:200px">
@@ -101,7 +101,7 @@ export class JournalPage implements OnInit {
           <tfoot><tr><td colspan="3">{{ e.lines[0].currency }}</td><td class="num">{{ fmt(total(e, 'debit')) }}</td><td class="num">{{ fmt(total(e, 'credit')) }}</td></tr></tfoot>
         </table>
       </div>
-      @if (session.has('FINANCE') && !e.reversal_of && !e.reversed_by) {
+      @if (session.can('journal.reverse') && !e.reversal_of && !e.reversed_by) {
         <section class="sheet" style="margin-top:16px">
           <h2>Reverse this entry</h2>
           <p class="muted small">Books the mirror image once another finance officer approves it.</p>

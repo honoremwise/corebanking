@@ -1,6 +1,5 @@
 package rw.corebanking.staff;
 
-import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -15,7 +14,6 @@ import rw.corebanking.audit.AuditService;
 import rw.corebanking.auth.PasswordResets;
 import rw.corebanking.config.CoreProperties;
 import rw.corebanking.common.ApiException;
-import rw.corebanking.security.Role;
 import rw.corebanking.security.StaffPrincipal;
 
 /**
@@ -33,10 +31,12 @@ public class StaffService {
     private final NamedParameterJdbcTemplate jdbc;
     private final PasswordResets links;
     private final CoreProperties props;
+    private final rw.corebanking.role.PermissionCatalog catalog;
     private static final java.security.SecureRandom RANDOM = new java.security.SecureRandom();
 
     public StaffService(StaffRepository staff, PasswordEncoder encoder, AuditService audit, NamedParameterJdbcTemplate jdbc,
-                        PasswordResets links, CoreProperties props) {
+                        PasswordResets links, CoreProperties props, rw.corebanking.role.PermissionCatalog catalog) {
+        this.catalog = catalog;
         this.staff = staff;
         this.encoder = encoder;
         this.audit = audit;
@@ -47,7 +47,7 @@ public class StaffService {
 
     /** A new member of staff, who chooses their own password from the welcome email. */
     @Transactional
-    public Staff invite(String username, String fullName, String email, UUID branchId, Set<Role> roles, String createdBy) {
+    public Staff invite(String username, String fullName, String email, UUID branchId, Set<String> roles, String createdBy) {
         if (blank(email) == null) {
             throw ApiException.invalid("email_required", "email");
         }
@@ -81,7 +81,7 @@ public class StaffService {
     }
 
     @Transactional
-    public Staff create(String username, String fullName, String email, UUID branchId, Set<Role> roles,
+    public Staff create(String username, String fullName, String email, UUID branchId, Set<String> roles,
                         String password, boolean mustChange, String createdBy) {
         String name = username.trim().toLowerCase();
         if (!name.matches("^[a-z0-9._-]{3,40}$")) {
@@ -94,7 +94,7 @@ public class StaffService {
         UUID id = UUID.randomUUID();
         try {
             staff.insert(id, name, fullName.trim(), blank(email), branchId, encoder.encode(password), mustChange,
-                    roles.isEmpty() ? EnumSet.noneOf(Role.class) : EnumSet.copyOf(roles), createdBy);
+                    new java.util.TreeSet<>(roles), createdBy);
         } catch (DuplicateKeyException e) {
             throw new ApiException(org.springframework.http.HttpStatus.CONFLICT, "already_exists", "username");
         }
@@ -107,9 +107,9 @@ public class StaffService {
     }
 
     @Transactional
-    public Staff update(StaffPrincipal by, UUID id, String fullName, String email, UUID branchId, Set<Role> roles) {
+    public Staff update(StaffPrincipal by, UUID id, String fullName, String email, UUID branchId, Set<String> roles) {
         Staff s = staff.byId(id).orElseThrow(ApiException::notFound);
-        Set<Role> wanted = roles.isEmpty() ? EnumSet.noneOf(Role.class) : EnumSet.copyOf(roles);
+        Set<String> wanted = new java.util.TreeSet<>(roles);
         boolean rolesChanged = !wanted.equals(s.roles());
         if (rolesChanged && by.id().equals(id)) {
             throw ApiException.conflict("own_roles");  // another administrator changes an administrator's access
@@ -167,15 +167,17 @@ public class StaffService {
     }
 
     /**
-     * Separation of duties: whoever manages access (ADMIN) or checks everyone's work (AUDITOR) holds no other role, so
-     * an administrator never also moves money and an auditor never audits their own work.
+     * Roles must exist and be switched on, and together keep duties apart: whoever manages access never also moves or
+     * approves money, and whoever reads the audit log never does either (see {@link rw.corebanking.role.PermissionCatalog}).
      */
-    static void checkRoles(Set<Role> roles) {
-        for (Role alone : EnumSet.of(Role.ADMIN, Role.AUDITOR)) {
-            if (roles.contains(alone) && roles.size() > 1) {
-                throw ApiException.invalid("role_conflict", "roles");
+    void checkRoles(Set<String> roles) {
+        if (!roles.isEmpty()) {
+            Integer known = jdbc.queryForObject("SELECT count(*) FROM roles WHERE active AND code IN (:r)", Map.of("r", roles), Integer.class);
+            if (known == null || known != roles.size()) {
+                throw ApiException.invalid("unknown_role", "roles");
             }
         }
+        catalog.checkSeparation(catalog.permissionsOf(roles), "roles");
     }
 
     private void checkBranch(UUID branchId) {

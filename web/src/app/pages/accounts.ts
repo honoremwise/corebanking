@@ -218,7 +218,7 @@ type Panel = 'transfer' | 'hold' | 'restriction' | 'close' | 'reactivate' | 'ord
           }
         </div>
       }
-      @if (session.has('CREDIT_OFFICER') && a.line === 'CURRENT' && a.status === 'ACTIVE') {
+      @if (session.can('overdraft.request') && a.line === 'CURRENT' && a.status === 'ACTIVE') {
         <form class="sheet grid" (ngSubmit)="overdraft()">
           <h2 class="wide">Overdraft</h2>
           <label>Limit (RWF, 0 cancels)<input name="odl" class="num" [(ngModel)]="odLimit" inputmode="decimal" required></label>
@@ -379,8 +379,8 @@ export class AccountPage implements OnInit {
   readonly error = signal<string | null>(null);
   readonly notice = signal<string | null>(null);
   readonly busy = signal(false);
-  readonly canAct = computed(() => this.session.has('CUSTOMER_SERVICE', 'BRANCH_MANAGER', 'TELLER', 'HEAD_TELLER', 'COMPLIANCE'));
-  readonly canService = computed(() => this.session.has('CUSTOMER_SERVICE', 'BRANCH_MANAGER'));
+  readonly canAct = computed(() => this.session.can('account.transfer', 'account.hold.place', 'account.restrict', 'account.close', 'fx.exchange'));
+  readonly canService = computed(() => this.session.can('account.close', 'account.reverse', 'standing_order.create', 'cheque.book.issue'));
   readonly restrictions = Object.entries(RESTRICTIONS);
   readonly num = accountNumber;
   readonly fmt = (v: string | null) => (v ? amount(v) : '');

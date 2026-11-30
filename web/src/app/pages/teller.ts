@@ -56,11 +56,11 @@ const KINDS: Record<string, string> = { VAULT_IN: 'Into the vault', VAULT_OUT: '
             </section>
           }
         }
-        @if (session.has('HEAD_TELLER', 'BRANCH_MANAGER', 'AUDITOR')) {
+        @if (session.can('teller.vault', 'approve.VAULT_CASH', 'audit.view')) {
           <section class="sheet">
             <h2>Branch vault</h2>
             <dl class="facts"><dt>Cash in the vault</dt><dd><b>{{ fmt(d.vault) }} RWF</b></dd></dl>
-            @if (session.has('HEAD_TELLER')) {
+            @if (session.can('teller.vault')) {
               <form class="row" style="margin-top:12px" (ngSubmit)="go('vault', { direction: direction, amount: clean(vaultAmt) }, 'Waiting for the branch manager.')">
                 <label>Movement<select name="dir" [(ngModel)]="direction"><option value="IN">From the National Bank</option><option value="OUT">To the National Bank</option></select></label>
                 <label>Amount (RWF)<input name="vamt" class="num" [(ngModel)]="vaultAmt" inputmode="decimal" required></label>
@@ -92,7 +92,7 @@ export class TellerPage implements OnInit {
   readonly error = signal<string | null>(null);
   readonly notice = signal<string | null>(null);
   readonly busy = signal(false);
-  readonly isTeller = computed(() => this.session.has('TELLER', 'HEAD_TELLER'));
+  readonly isTeller = computed(() => this.session.can('teller.till', 'teller.cash'));
   readonly fmt = (v: string | null | undefined) => (v ? amount(v) : '0.00');
   amt = '';
   account = '';

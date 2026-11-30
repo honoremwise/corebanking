@@ -28,11 +28,11 @@ import { accountNumber } from './accounts';
       <section class="sheet" style="margin-top:16px">
         <h2>Bank limits</h2>
         <form class="grid" (ngSubmit)="save(l)">
-          <label>Transfers need approval above (RWF)<input name="t" class="num" [(ngModel)]="l.transfer_authorise_above" [disabled]="!session.has('FINANCE')"></label>
-          <label>Cash needs the head teller above (RWF)<input name="c" class="num" [(ngModel)]="l.cash_authorise_above" [disabled]="!session.has('FINANCE')"></label>
-          <label>Single obligor limit (RWF)<input name="o" class="num" [(ngModel)]="l.single_obligor_limit" [disabled]="!session.has('FINANCE')"></label>
-          <label>Withholding tax on interest (%)<input name="w" class="num" [(ngModel)]="l.withholding_tax_percent" [disabled]="!session.has('FINANCE')"></label>
-          @if (session.has('FINANCE')) { <div class="wide actions"><button class="btn" type="submit" [disabled]="busy()">Ask another finance officer</button></div> }
+          <label>Transfers need approval above (RWF)<input name="t" class="num" [(ngModel)]="l.transfer_authorise_above" [disabled]="!session.can('limits.change')"></label>
+          <label>Cash needs the head teller above (RWF)<input name="c" class="num" [(ngModel)]="l.cash_authorise_above" [disabled]="!session.can('limits.change')"></label>
+          <label>Single obligor limit (RWF)<input name="o" class="num" [(ngModel)]="l.single_obligor_limit" [disabled]="!session.can('limits.change')"></label>
+          <label>Withholding tax on interest (%)<input name="w" class="num" [(ngModel)]="l.withholding_tax_percent" [disabled]="!session.can('limits.change')"></label>
+          @if (session.can('limits.change')) { <div class="wide actions"><button class="btn" type="submit" [disabled]="busy()">Ask another finance officer</button></div> }
         </form>
         <p class="muted small">The single obligor limit caps one customer's loans plus overdraft limits. BNR sets it as a share of core capital: keep it up to date.</p>
       </section>

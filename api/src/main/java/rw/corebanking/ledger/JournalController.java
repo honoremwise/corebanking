@@ -65,7 +65,7 @@ public class JournalController {
                       String source, String maker, String checker, BigDecimal total, boolean reversed) {}
 
     @GetMapping
-    @PreAuthorize("hasAnyRole('FINANCE', 'AUDITOR')")
+    @PreAuthorize("hasAuthority('journal.view')")
     public Map<String, Object> list(@RequestParam(required = false) LocalDate from, @RequestParam(required = false) LocalDate to,
                                     @RequestParam(required = false) String q, @RequestParam(defaultValue = "1") int page) {
         int p = Math.max(page, 1);
@@ -91,7 +91,7 @@ public class JournalController {
     }
 
     @GetMapping("/{ref}")
-    @PreAuthorize("hasAnyRole('FINANCE', 'AUDITOR')")
+    @PreAuthorize("hasAuthority('journal.view')")
     public LedgerService.Entry get(@PathVariable String ref) {
         return ledger.byRef(ref).orElseThrow(ApiException::notFound);
     }
@@ -99,7 +99,7 @@ public class JournalController {
     /** A manual journal, checked now and posted when another finance officer approves it. */
     @PostMapping("/requests")
     @ResponseStatus(HttpStatus.CREATED)
-    @PreAuthorize("hasRole('FINANCE')")
+    @PreAuthorize("hasAuthority('journal.post')")
     public Map<String, Object> request(@Valid @RequestBody ManualIn data) {
         StaffPrincipal me = CurrentStaff.get();
         List<LedgerService.Line> lines = new ArrayList<>();
@@ -135,7 +135,7 @@ public class JournalController {
     /** A reversal, posted when another finance officer approves it. */
     @PostMapping("/{ref}/reverse")
     @ResponseStatus(HttpStatus.CREATED)
-    @PreAuthorize("hasRole('FINANCE')")
+    @PreAuthorize("hasAuthority('journal.reverse')")
     public Map<String, Object> reverse(@PathVariable String ref, @Valid @RequestBody ReverseIn data) {
         LedgerService.Entry original = ledger.checkReversible(ref);
         UUID id = approvals.create("REVERSAL", "Reverse " + original.ref() + ": " + data.reason().trim(),

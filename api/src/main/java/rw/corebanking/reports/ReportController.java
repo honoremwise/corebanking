@@ -33,7 +33,7 @@ public class ReportController {
      * shown on the side the account normally sits on: debit for assets and expenses, credit for the others.
      */
     @GetMapping("/trial-balance")
-    @PreAuthorize("hasAnyRole('FINANCE', 'AUDITOR')")
+    @PreAuthorize("hasAuthority('report.financial')")
     public Map<String, Object> trialBalance(@RequestParam(required = false) LocalDate date) {
         LocalDate asOf = date == null ? days.current().date() : date;
         List<TrialLine> lines = jdbc.query("""
@@ -76,7 +76,7 @@ public class ReportController {
      * retained earnings shown in equity (so the two sides agree).
      */
     @GetMapping("/balance-sheet")
-    @PreAuthorize("hasAnyRole('FINANCE', 'AUDITOR')")
+    @PreAuthorize("hasAuthority('report.financial')")
     public Map<String, Object> balanceSheet(@RequestParam(required = false) LocalDate date) {
         LocalDate asOf = date == null ? days.current().date() : date;
         // Foreign-currency accounts are shown in RWF at the mid rate in force on the day (and in their own currency).
@@ -115,7 +115,7 @@ public class ReportController {
 
     /** Income and expenses booked between two business dates. */
     @GetMapping("/income-statement")
-    @PreAuthorize("hasAnyRole('FINANCE', 'AUDITOR')")
+    @PreAuthorize("hasAuthority('report.financial')")
     public Map<String, Object> incomeStatement(@RequestParam(required = false) LocalDate from, @RequestParam(required = false) LocalDate to) {
         LocalDate t = to == null ? days.current().date() : to;
         LocalDate f = from == null ? t.withDayOfYear(1) : from;
@@ -143,7 +143,7 @@ public class ReportController {
      * balances, and the cash GLs (1010 vaults, 1020 tills) against the vaults and tills.
      */
     @GetMapping("/reconciliation")
-    @PreAuthorize("hasAnyRole('FINANCE', 'AUDITOR')")
+    @PreAuthorize("hasAuthority('report.financial')")
     public List<Map<String, Object>> reconciliation() {
         List<Map<String, Object>> rows = new java.util.ArrayList<>(jdbc.queryForList("""
                 SELECT g.code, g.name, 'Customer accounts' AS what,

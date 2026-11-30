@@ -122,7 +122,7 @@ const MESSAGES: Record<string, string> = {
   not_balanced: 'Debits and credits must be equal.',
   value_date_in_future: 'The value date cannot be after the business date.',
   value_date_too_old: 'The value date is too far before the business date.',
-  role_conflict: 'Administrators and internal auditors hold no other role.',
+  role_conflict: 'Administration (or reading the audit log) cannot be combined with moving or approving money.',
   already_reversed: 'This entry was already reversed.',
   is_a_reversal: 'A reversal is not reversed: post a new entry instead.',
   end_of_day_running: 'End of day is running: try again in a moment.',
@@ -178,6 +178,12 @@ const MESSAGES: Record<string, string> = {
   unknown_cheque: 'No such cheque on this account.',
   not_authorised: 'Not authorised by the branch manager.',
   beneficiary_not_active: 'The account to be paid is not active.',
+  unknown_role: 'Unknown or switched-off role.',
+  unknown_permission: 'Unknown permission.',
+  invalid_role_code: 'Code: capital letters, digits and _, starting with a letter (2 to 40).',
+  admin_role_needs: 'The administrator role stays on and keeps staff, role management and approving role changes.',
+  role_conflict_for_holders: 'Someone holding this role would then mix administration or audit with moving money.',
+  duplicate_role: 'A role with this code already exists.',
   unknown: 'Something went wrong. Try again.',
 };
 

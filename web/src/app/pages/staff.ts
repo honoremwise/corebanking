@@ -1,8 +1,9 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
-import { Api, Branch, ROLES, Role, StaffMember, problem } from '../core/api';
+import { Api, Branch, Role, RoleDef, StaffMember, problem } from '../core/api';
 import { Session } from '../core/session';
-import { ROLE_DUTIES, ROLE_NAMES, message } from '../core/text';
+import { ROLE_NAMES, message } from '../core/text';
 
 interface Form { id: string | null; username: string; full_name: string; email: string; branch_id: string; roles: Set<Role> }
 
@@ -12,10 +13,10 @@ interface Form { id: string | null; username: string; full_name: string; email: 
  */
 @Component({
   selector: 'cb-staff',
-  imports: [FormsModule],
+  imports: [FormsModule, RouterLink],
   template: `
     <div class="page-head">
-      <div><h1>Staff</h1><p class="muted">Who can sign in, and what each person may do. Changing someone's roles signs them out.</p></div>
+      <div><h1>Staff</h1><p class="muted">Who can sign in, and which roles they hold (<a routerLink="/roles">what each role may do</a>). Changing someone's roles signs them out.</p></div>
       @if (!form()) { <button class="btn" type="button" (click)="startNew()">Add a person</button> }
     </div>
     @if (error()) { <p class="alert error">{{ error() }}</p> }
@@ -40,12 +41,14 @@ interface Form { id: string | null; username: string; full_name: string; email: 
           </div>
           <h2 style="margin-top:16px">Roles</h2>
           <div class="grid">
-            @for (r of roles; track r) {
-              <label class="check" [title]="duties[r]">
-                <input type="checkbox" [name]="'role-' + r" [checked]="f.roles.has(r)" (change)="toggle(f, r)"
-                       [disabled]="f.id === session.me()?.id">
-                <span>{{ names[r] }} <span class="muted small">· {{ duties[r] }}</span></span>
-              </label>
+            @for (d of roleDefs(); track d.code) {
+              @if (d.active || f.roles.has(d.code)) {
+                <label class="check" [title]="d.description ?? ''">
+                  <input type="checkbox" [name]="'role-' + d.code" [checked]="f.roles.has(d.code)" (change)="toggle(f, d.code)"
+                         [disabled]="f.id === session.me()?.id">
+                  <span>{{ d.name }}@if (!d.active) { <span class="tag bad">switched off</span> } <span class="muted small">· {{ d.description ?? '' }} ({{ d.permissions.length }} permissions)</span></span>
+                </label>
+              }
             }
           </div>
           @if (f.id === session.me()?.id) { <p class="muted small">Another administrator changes your roles.</p> }
@@ -100,9 +103,7 @@ interface Form { id: string | null; username: string; full_name: string; email: 
 export class StaffPage implements OnInit {
   readonly session = inject(Session);
   private api = inject(Api);
-  readonly roles = ROLES;
-  readonly names = ROLE_NAMES;
-  readonly duties = ROLE_DUTIES;
+  readonly roleDefs = signal<RoleDef[]>([]);
   readonly staff = signal<StaffMember[]>([]);
   readonly branches = signal<Branch[]>([]);
   readonly form = signal<Form | null>(null);
@@ -114,6 +115,7 @@ export class StaffPage implements OnInit {
   ngOnInit(): void {
     this.load();
     this.api.branches().subscribe((b) => this.branches.set(b));
+    this.api.roles().subscribe((r) => this.roleDefs.set(r));
   }
 
   load(): void {
@@ -142,7 +144,7 @@ export class StaffPage implements OnInit {
   }
 
   roleList(roles: Role[]): string {
-    return roles.map((r) => ROLE_NAMES[r]).join(', ') || '—';
+    return roles.map((r) => this.roleDefs().find((d) => d.code === r)?.name ?? ROLE_NAMES[r] ?? r).join(', ') || '—';
   }
 
   save(f: Form): void {

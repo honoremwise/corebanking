@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -69,8 +68,8 @@ class SafeguardsTest extends BaseTest {
         Staff admin = newStaff(Role.ADMIN);
         Staff finance = newStaff(Role.FINANCE);
         assertThatThrownBy(() -> staffService.update(admin.principal(), finance.id(), finance.fullName(), null, null,
-                EnumSet.of(Role.FINANCE, Role.ADMIN)))
+                java.util.Set.of("FINANCE", "ADMIN")))
                 .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.code()).isEqualTo("role_conflict"));
-        assertThat(newStaff(Role.FINANCE, Role.OPERATIONS).roles()).containsExactlyInAnyOrder(Role.FINANCE, Role.OPERATIONS);
+        assertThat(newStaff(Role.FINANCE, Role.OPERATIONS).roles()).containsExactlyInAnyOrder("FINANCE", "OPERATIONS");
     }
 }

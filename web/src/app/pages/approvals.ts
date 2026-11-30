@@ -117,7 +117,8 @@ export class ApprovalsPage implements OnInit {
       OVERDRAFT: 'Overdraft', BANK_LIMITS: 'Bank limits', STANDING_ORDER: 'Standing order',
       FX_RATES: 'Exchange rates', FX_EXCHANGE: 'Currency exchange',
       TAX_EXEMPTION: 'Withholding tax exemption', AML_RULES: 'AML rules',
-      CHEQUE_PAYMENT: 'Cheque payment', CHEQUE_STOP_LIFT: 'Lifting a cheque stop' } as Record<string, string>)[kind] ?? kind;
+      CHEQUE_PAYMENT: 'Cheque payment', CHEQUE_STOP_LIFT: 'Lifting a cheque stop',
+      ROLE_CHANGE: 'Role and permissions' } as Record<string, string>)[kind] ?? kind;
   }
 
   changes(a: Approval): FieldChange[] {

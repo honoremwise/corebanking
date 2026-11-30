@@ -148,7 +148,7 @@ export class ProductsPage implements OnInit {
   readonly error = signal<string | null>(null);
   readonly notice = signal<string | null>(null);
   readonly busy = signal(false);
-  readonly canEdit = computed(() => this.session.has('FINANCE'));
+  readonly canEdit = computed(() => this.session.can('product.manage', 'charge.manage'));
   readonly activeCharges = computed(() => this.charges().filter((c) => c.active));
   readonly lines = Object.entries(LINES);
   readonly fmt = (v: string | null) => (v ? amount(v) : '');

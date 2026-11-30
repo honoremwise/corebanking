@@ -31,7 +31,7 @@ public class AuditController {
 
     /** The newest first; filtered by who, what kind of record, or one record. */
     @GetMapping
-    @PreAuthorize("hasAnyRole('ADMIN', 'AUDITOR')")
+    @PreAuthorize("hasAuthority('audit.view')")
     public Map<String, Object> list(@RequestParam(required = false) String username,
                                     @RequestParam(required = false) String entity,
                                     @RequestParam(required = false) String entityId,

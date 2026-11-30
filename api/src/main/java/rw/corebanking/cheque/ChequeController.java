@@ -25,9 +25,6 @@ import rw.corebanking.security.StaffPrincipal;
 @RestController
 public class ChequeController {
 
-    static final String SERVICE = "hasAnyRole('CUSTOMER_SERVICE', 'BRANCH_MANAGER')";
-    static final String MOVERS = "hasAnyRole('CUSTOMER_SERVICE', 'BRANCH_MANAGER', 'TELLER', 'HEAD_TELLER')";
-
     private final ChequeService cheques;
     private final BusinessDateService days;
 
@@ -43,39 +40,39 @@ public class ChequeController {
     public record LiftIn(Integer number, String reason) {}
 
     @PostMapping("/api/accounts/{id}/cheque-books")
-    @PreAuthorize(SERVICE)
+    @PreAuthorize("hasAuthority('cheque.book.issue')")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> issue(@PathVariable UUID id, @RequestBody(required = false) BookIn in) {
         return cheques.issueBook(id, in == null ? null : in.leaves(), CurrentStaff.get());
     }
 
     @GetMapping("/api/accounts/{id}/cheques")
-    @PreAuthorize("hasAnyRole('CUSTOMER_SERVICE', 'BRANCH_MANAGER', 'TELLER', 'HEAD_TELLER', 'COMPLIANCE', 'AUDITOR', 'CREDIT_OFFICER', 'CREDIT_MANAGER', 'FINANCE')")
+    @PreAuthorize("hasAuthority('cheque.view')")
     public Map<String, Object> forAccount(@PathVariable UUID id) {
         return cheques.forAccount(id);
     }
 
     @PostMapping("/api/accounts/{id}/cheques/stop")
-    @PreAuthorize(SERVICE)
+    @PreAuthorize("hasAuthority('cheque.stop')")
     public Map<String, Object> stop(@PathVariable UUID id, @RequestBody StopIn in) {
         return cheques.stop(id, in.fromNumber(), in.toNumber(), in.reason(), CurrentStaff.get());
     }
 
     @PostMapping("/api/accounts/{id}/cheques/lift")
-    @PreAuthorize(SERVICE)
+    @PreAuthorize("hasAuthority('cheque.stop.lift')")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> lift(@PathVariable UUID id, @RequestBody LiftIn in) {
         return Map.of("approval_id", cheques.requestLift(id, in.number(), in.reason(), CurrentStaff.get()));
     }
 
     @PostMapping("/api/cheques/present")
-    @PreAuthorize(MOVERS)
+    @PreAuthorize("hasAuthority('cheque.present')")
     public Map<String, Object> present(@RequestBody ChequeService.PresentIn in) {
         return cheques.present(in, CurrentStaff.get());
     }
 
     @GetMapping("/api/cheques/returned")
-    @PreAuthorize("hasAnyRole('BRANCH_MANAGER', 'COMPLIANCE', 'AUDITOR', 'FINANCE', 'CREDIT_MANAGER')")
+    @PreAuthorize("hasAuthority('cheque.returned.view')")
     public List<Map<String, Object>> returned(@RequestParam(required = false) LocalDate from, @RequestParam(required = false) LocalDate to) {
         LocalDate t = to == null ? days.current().date() : to;
         return cheques.returned(from == null ? t.minusDays(30) : from, t);

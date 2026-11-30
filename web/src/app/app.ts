@@ -20,14 +20,14 @@ import { ROLE_NAMES } from './core/text';
           </div>
           <a routerLink="/" routerLinkActive="on" [routerLinkActiveOptions]="{ exact: true }">Home</a>
           <a routerLink="/approvals" routerLinkActive="on">Approvals @if (pending()) { <span class="count">{{ pending() }}</span> }</a>
-          @if (session.has('CUSTOMER_SERVICE', 'COMPLIANCE', 'BRANCH_MANAGER', 'TELLER', 'HEAD_TELLER', 'CREDIT_OFFICER', 'CREDIT_MANAGER', 'AUDITOR')) {
+          @if (session.can('customer.view')) {
             <p class="group">Customers</p>
             <a routerLink="/customers" routerLinkActive="on" [routerLinkActiveOptions]="{ exact: true }">Customers</a>
-            @if (session.has('CUSTOMER_SERVICE', 'BRANCH_MANAGER', 'COMPLIANCE')) {
+            @if (session.can('customer.open')) {
               <a routerLink="/customers/new" routerLinkActive="on">Open a customer</a>
             }
           }
-          @if (session.has('CUSTOMER_SERVICE', 'COMPLIANCE', 'BRANCH_MANAGER', 'TELLER', 'HEAD_TELLER', 'CREDIT_OFFICER', 'CREDIT_MANAGER', 'AUDITOR', 'FINANCE')) {
+          @if (session.can('account.view', 'loan.view', 'overdraft.view', 'cheque.present')) {
             <a routerLink="/accounts" routerLinkActive="on">Accounts</a>
             <a routerLink="/loans" routerLinkActive="on">Loans</a>
             <a routerLink="/overdrafts" routerLinkActive="on">Overdrafts and limits</a>
@@ -35,13 +35,13 @@ import { ROLE_NAMES } from './core/text';
           }
           <a routerLink="/products" routerLinkActive="on">Products and charges</a>
           <a routerLink="/currencies" routerLinkActive="on">Currencies and rates</a>
-          @if (session.has('COMPLIANCE', 'AUDITOR')) {
+          @if (session.can('aml.view', 'kyc.queue.view')) {
             <a routerLink="/compliance" routerLinkActive="on">AML and KYC</a>
           }
-          @if (session.has('TELLER', 'HEAD_TELLER', 'BRANCH_MANAGER', 'AUDITOR')) {
+          @if (session.can('teller.view')) {
             <a routerLink="/teller" routerLinkActive="on">Teller and vault</a>
           }
-          @if (session.has('FINANCE', 'AUDITOR')) {
+          @if (session.can('journal.view', 'report.financial', 'returns.view')) {
             <p class="group">General ledger</p>
             <a routerLink="/journal" routerLinkActive="on">Journal</a>
             <a routerLink="/trial-balance" routerLinkActive="on">Trial balance</a>
@@ -49,17 +49,18 @@ import { ROLE_NAMES } from './core/text';
             <a routerLink="/returns" routerLinkActive="on">BNR returns</a>
           }
           <a routerLink="/chart" routerLinkActive="on">Chart of accounts</a>
-          @if (session.has('OPERATIONS', 'FINANCE', 'AUDITOR', 'ADMIN')) {
+          @if (session.can('calendar.view')) {
             <p class="group">Operations</p>
             <a routerLink="/close-of-business" routerLinkActive="on">Close of business</a>
           }
-          @if (session.has('ADMIN', 'AUDITOR')) {
+          @if (session.can('audit.view', 'staff.manage', 'role.manage')) {
             <p class="group">Administration</p>
-            @if (session.has('ADMIN')) {
+            @if (session.can('staff.manage')) {
               <a routerLink="/staff" routerLinkActive="on">Staff</a>
               <a routerLink="/branches" routerLinkActive="on">Branches</a>
             }
-            <a routerLink="/audit" routerLinkActive="on">Audit log</a>
+            <a routerLink="/roles" routerLinkActive="on">Roles and permissions</a>
+            @if (session.can('audit.view')) { <a routerLink="/audit" routerLinkActive="on">Audit log</a> }
           }
           <div class="me">
             <strong>{{ me.full_name }}</strong>

@@ -40,28 +40,28 @@ public class ProductController {
     }
 
     @PostMapping("/api/products")
-    @PreAuthorize("hasRole('FINANCE')")
+    @PreAuthorize("hasAuthority('product.manage')")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> newProduct(@RequestBody ProductService.ProductIn in) {
         return Map.of("approval_id", products.requestProduct(null, in, CurrentStaff.get()));
     }
 
     @PutMapping("/api/products/{id}")
-    @PreAuthorize("hasRole('FINANCE')")
+    @PreAuthorize("hasAuthority('product.manage')")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> changeProduct(@PathVariable UUID id, @RequestBody ProductService.ProductIn in) {
         return Map.of("approval_id", products.requestProduct(id, in, CurrentStaff.get()));
     }
 
     @PostMapping("/api/charges")
-    @PreAuthorize("hasRole('FINANCE')")
+    @PreAuthorize("hasAuthority('charge.manage')")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> newCharge(@RequestBody ProductService.ChargeIn in) {
         return Map.of("approval_id", products.requestCharge(null, in, CurrentStaff.get()));
     }
 
     @PutMapping("/api/charges/{id}")
-    @PreAuthorize("hasRole('FINANCE')")
+    @PreAuthorize("hasAuthority('charge.manage')")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> changeCharge(@PathVariable UUID id, @RequestBody ProductService.ChargeIn in) {
         return Map.of("approval_id", products.requestCharge(id, in, CurrentStaff.get()));

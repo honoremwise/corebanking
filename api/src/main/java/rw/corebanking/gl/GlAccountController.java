@@ -53,7 +53,7 @@ public class GlAccountController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    @PreAuthorize("hasRole('FINANCE')")
+    @PreAuthorize("hasAuthority('gl.manage')")
     @Transactional
     public GlAccount create(@Valid @RequestBody NewAccount data) {
         GlAccount parent = accounts.byCode(data.parentCode()).orElseThrow(() -> ApiException.invalid("unknown_account", "parent_code"));
@@ -80,7 +80,7 @@ public class GlAccountController {
     }
 
     @PutMapping("/{id}")
-    @PreAuthorize("hasRole('FINANCE')")
+    @PreAuthorize("hasAuthority('gl.manage')")
     @Transactional
     public GlAccount update(@PathVariable UUID id, @Valid @RequestBody AccountChange data) {
         GlAccount before = accounts.byId(id).orElseThrow(ApiException::notFound);

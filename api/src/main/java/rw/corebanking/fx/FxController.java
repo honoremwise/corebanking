@@ -18,8 +18,6 @@ import rw.corebanking.security.CurrentStaff;
 @RestController
 public class FxController {
 
-    static final String MOVERS = "hasAnyRole('CUSTOMER_SERVICE', 'BRANCH_MANAGER', 'TELLER', 'HEAD_TELLER')";
-
     private final FxService fx;
 
     public FxController(FxService fx) {
@@ -39,20 +37,20 @@ public class FxController {
     }
 
     @PostMapping("/api/exchange-rates")
-    @PreAuthorize("hasRole('FINANCE')")
+    @PreAuthorize("hasAuthority('fx.rates.enter')")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> rates(@RequestBody FxService.RatesIn in) {
         return Map.of("approval_id", fx.requestRates(in, CurrentStaff.get()));
     }
 
     @GetMapping("/api/fx/quote")
-    @PreAuthorize(MOVERS)
+    @PreAuthorize("hasAuthority('fx.exchange')")
     public Map<String, Object> quote(@RequestParam UUID from, @RequestParam UUID to, @RequestParam BigDecimal amount) {
         return fx.quote(from, to, amount);
     }
 
     @PostMapping("/api/fx/exchange")
-    @PreAuthorize(MOVERS)
+    @PreAuthorize("hasAuthority('fx.exchange')")
     public Map<String, Object> exchange(@RequestBody FxService.ExchangeIn in) {
         return fx.exchange(in, CurrentStaff.get());
     }

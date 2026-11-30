@@ -20,11 +20,10 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import rw.corebanking.security.CurrentStaff;
-import rw.corebanking.security.Role;
 
 @RestController
 @RequestMapping("/api/staff")
-@PreAuthorize("hasRole('ADMIN')")
+@PreAuthorize("hasAuthority('staff.manage')")
 public class StaffController {
 
     private final StaffService service;
@@ -37,16 +36,16 @@ public class StaffController {
         this.clock = clock;
     }
 
-    public record StaffView(UUID id, String username, String fullName, String email, UUID branchId, Set<Role> roles,
+    public record StaffView(UUID id, String username, String fullName, String email, UUID branchId, Set<String> roles,
                             boolean active, boolean mfaEnabled, boolean mustChangePassword, boolean locked,
                             Instant lastLoginAt, Instant createdAt) {}
 
     /** No password: the person chooses it from the welcome email. */
     public record NewStaff(@NotBlank @Size(max = 40) String username, @NotBlank @Size(max = 120) String fullName,
-                           @NotBlank @Email @Size(max = 254) String email, UUID branchId, @NotNull Set<Role> roles) {}
+                           @NotBlank @Email @Size(max = 254) String email, UUID branchId, @NotNull Set<String> roles) {}
 
     public record StaffChange(@NotBlank @Size(max = 120) String fullName, @Email @Size(max = 254) String email,
-                              UUID branchId, @NotNull Set<Role> roles) {}
+                              UUID branchId, @NotNull Set<String> roles) {}
 
     @GetMapping
     public List<StaffView> list() {

@@ -20,9 +20,6 @@ import rw.corebanking.security.CurrentStaff;
 @RestController
 @RequestMapping("/api/customers")
 public class CustomerController {
-
-    static final String READERS = "hasAnyRole('CUSTOMER_SERVICE', 'COMPLIANCE', 'BRANCH_MANAGER', 'TELLER', 'HEAD_TELLER', "
-            + "'CREDIT_OFFICER', 'CREDIT_MANAGER', 'AUDITOR')";
     private static final int PAGE = 50;
 
     private final CustomerService customers;
@@ -34,7 +31,7 @@ public class CustomerController {
     }
 
     @GetMapping
-    @PreAuthorize(READERS)
+    @PreAuthorize("hasAuthority('customer.view')")
     public Map<String, Object> search(@RequestParam(required = false) String q, @RequestParam(required = false) String status,
                                       @RequestParam(defaultValue = "1") int page) {
         int p = Math.max(page, 1);
@@ -45,7 +42,7 @@ public class CustomerController {
     }
 
     @GetMapping("/{id}")
-    @PreAuthorize(READERS)
+    @PreAuthorize("hasAuthority('customer.view')")
     public Map<String, Object> get(@PathVariable UUID id) {
         Map<String, Object> out = customers.get(id);
         out.put("documents", documents.list(id));
@@ -55,7 +52,7 @@ public class CustomerController {
     /** A KYC document: PDF, JPEG or PNG, up to 5 MB. */
     @PostMapping(path = "/{id}/documents", consumes = org.springframework.http.MediaType.MULTIPART_FORM_DATA_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
-    @PreAuthorize("hasAnyRole('CUSTOMER_SERVICE', 'BRANCH_MANAGER', 'COMPLIANCE')")
+    @PreAuthorize("hasAuthority('customer.document.add')")
     public CustomerDocuments.Document addDocument(@PathVariable UUID id, @RequestParam String kind,
                                                   @RequestParam(required = false) String description,
                                                   @RequestParam("file") org.springframework.web.multipart.MultipartFile file) {
@@ -67,7 +64,7 @@ public class CustomerController {
      * they are personal data.
      */
     @GetMapping("/{id}/documents/{document}")
-    @PreAuthorize(READERS)
+    @PreAuthorize("hasAuthority('customer.view')")
     public org.springframework.http.ResponseEntity<byte[]> document(@PathVariable UUID id, @PathVariable UUID document) {
         CustomerDocuments.File f = documents.open(id, document);
         boolean image = f.contentType().startsWith("image/");
@@ -88,7 +85,7 @@ public class CustomerController {
     /** A change to an active customer: applied when compliance approves (Approvals). */
     @PostMapping("/{id}/changes")
     @ResponseStatus(HttpStatus.CREATED)
-    @PreAuthorize("hasAnyRole('CUSTOMER_SERVICE', 'BRANCH_MANAGER', 'COMPLIANCE')")
+    @PreAuthorize("hasAuthority('customer.change')")
     public Map<String, Object> change(@PathVariable UUID id, @RequestBody ChangeIn data) {
         if (data.customer() == null) {
             throw rw.corebanking.common.ApiException.invalid("required", "customer");
@@ -99,7 +96,7 @@ public class CustomerController {
     /** Saved as PENDING; compliance approves it (Approvals). */
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    @PreAuthorize("hasAnyRole('CUSTOMER_SERVICE', 'BRANCH_MANAGER', 'COMPLIANCE')")
+    @PreAuthorize("hasAuthority('customer.open')")
     public CustomerService.Opened open(@RequestBody CustomerService.CustomerIn data) {
         return customers.open(data, CurrentStaff.get());
     }
