@@ -180,12 +180,12 @@ class LoanTest extends AccountTestSupport {
         assertThat(dec(l.get("schedule").get(0).get("paid_principal"))).isEqualByComparingTo("38000");
         assertThat(balance(acct)).isEqualTo("0.00");
 
-        cashIn(acct, "100000");   // the rest of the first instalment
+        cashIn(acct, "200000");   // the rest of the first instalment and the second, which fell due a month after it
         moveTo(due.plusDays(34));
         l = loan(id);
         assertThat(l.get("days_past_due").asInt()).isZero();
         assertThat(l.get("class").asText()).isEqualTo("NORMAL");
-        assertThat(balance(acct)).isEqualTo("43381.45");
+        assertThat(balance(acct)).isEqualTo("36762.90");   // 200,000 - 56,618.55 - 106,618.55
         List<String> kinds = new ArrayList<>();
         l.get("events").forEach(e -> kinds.add(e.get("kind").asText()));
         assertThat(kinds).contains("DISBURSEMENT", "FEE", "INTEREST_DUE", "FEE_EARNED", "REPAYMENT", "PROVISION");
