@@ -11,8 +11,6 @@ import rw.corebanking.calendar.BusinessDateService;
 @RestController
 public class BnrController {
 
-    static final String READERS = "hasAnyRole('FINANCE', 'AUDITOR', 'COMPLIANCE', 'CREDIT_MANAGER')";
-
     private final BnrReturns returns;
     private final BusinessDateService days;
 
@@ -26,31 +24,31 @@ public class BnrController {
     }
 
     @GetMapping("/api/returns/prudential")
-    @PreAuthorize(READERS)
+    @PreAuthorize("hasAuthority('returns.view')")
     public Map<String, Object> prudential(@RequestParam(required = false) LocalDate date) {
         return returns.prudential(asOf(date));
     }
 
     @GetMapping("/api/returns/loan-classification")
-    @PreAuthorize(READERS)
+    @PreAuthorize("hasAuthority('returns.view')")
     public Map<String, Object> loans() {
         return returns.loanClassification();
     }
 
     @GetMapping("/api/returns/large-exposures")
-    @PreAuthorize(READERS)
+    @PreAuthorize("hasAuthority('returns.view')")
     public Map<String, Object> exposures(@RequestParam(required = false) LocalDate date) {
         return returns.largeExposures(asOf(date));
     }
 
     @GetMapping("/api/returns/deposits")
-    @PreAuthorize(READERS)
+    @PreAuthorize("hasAuthority('returns.view')")
     public Map<String, Object> deposits(@RequestParam(required = false) LocalDate date) {
         return returns.deposits(asOf(date));
     }
 
     @GetMapping("/api/returns/fx-position")
-    @PreAuthorize(READERS)
+    @PreAuthorize("hasAuthority('returns.view')")
     public Map<String, Object> fx(@RequestParam(required = false) LocalDate date) {
         return returns.fxPosition(asOf(date));
     }

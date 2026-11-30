@@ -35,6 +35,7 @@ public class MeController {
         out.put("username", me.username());
         out.put("full_name", me.fullName());
         out.put("roles", me.roles());
+        out.put("permissions", new java.util.TreeSet<>(me.permissions()));
         out.put("branch", me.branchId() == null ? null : branch(me.branchId()));
         out.put("bank_name", props.bankName());
         out.put("base_currency", props.baseCurrency());

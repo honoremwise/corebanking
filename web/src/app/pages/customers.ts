@@ -96,7 +96,7 @@ export class CustomersPage implements OnInit {
   readonly more = signal(false);
   readonly loaded = signal(false);
   readonly error = signal<string | null>(null);
-  readonly canOpen = computed(() => this.session.has('CUSTOMER_SERVICE', 'BRANCH_MANAGER', 'COMPLIANCE'));
+  readonly canOpen = computed(() => this.session.can('customer.open'));
   readonly risk = riskClass;
   q = '';
   status = '';
@@ -499,13 +499,13 @@ export class CustomerPage implements OnInit {
   readonly id = input.required<string>();
   readonly customer = signal<Customer | null>(null);
   readonly error = signal<string | null>(null);
-  readonly canApprove = computed(() => this.session.has('COMPLIANCE'));
-  readonly canChange = computed(() => this.session.has('CUSTOMER_SERVICE', 'BRANCH_MANAGER', 'COMPLIANCE'));
+  readonly canApprove = computed(() => this.session.can('approve.CUSTOMER_ONBOARDING', 'approve.CUSTOMER_CHANGE'));
+  readonly canChange = computed(() => this.session.can('customer.change', 'customer.document.add'));
   readonly risk = riskClass;
 
   readonly accounts = signal<AccountRow[]>([]);
-  readonly canOpenAccount = computed(() => this.session.has('CUSTOMER_SERVICE', 'BRANCH_MANAGER'));
-  readonly canExempt = computed(() => this.session.has('CUSTOMER_SERVICE', 'COMPLIANCE'));
+  readonly canOpenAccount = computed(() => this.session.can('account.open'));
+  readonly canExempt = computed(() => this.session.can('customer.tax_exemption'));
   readonly exemptNotice = signal<string | null>(null);
   readonly accNum = (n: string) => (n && n.length === 12 ? `${n.slice(0, 4)} ${n.slice(4, 8)} ${n.slice(8)}` : n);
   readonly documentKinds = Object.entries(DOCUMENT_KINDS);

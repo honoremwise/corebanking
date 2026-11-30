@@ -41,7 +41,7 @@ public class BusinessDateController {
 
     /** Everything the close-of-business screen shows. */
     @GetMapping("/api/calendar")
-    @PreAuthorize("hasAnyRole('OPERATIONS', 'FINANCE', 'AUDITOR', 'ADMIN')")
+    @PreAuthorize("hasAuthority('calendar.view')")
     public Map<String, Object> calendar() {
         BusinessDateService.Plan plan = days.plan();
         Map<String, Object> out = new LinkedHashMap<>();
@@ -58,7 +58,7 @@ public class BusinessDateController {
 
     /** Close of business: at once up to the system date; ahead of it, a request for another operations officer. */
     @PostMapping("/api/business-date/close")
-    @PreAuthorize("hasRole('OPERATIONS')")
+    @PreAuthorize("hasAuthority('cob.run')")
     public ResponseEntity<Map<String, Object>> close() {
         CloseOfBusiness.Result r = cob.close(CurrentStaff.get());
         Map<String, Object> out = new LinkedHashMap<>();
@@ -76,7 +76,7 @@ public class BusinessDateController {
 
     /** Test mode only: close of business day after day, up to a date. */
     @PostMapping("/api/business-date/move")
-    @PreAuthorize("hasRole('OPERATIONS')")
+    @PreAuthorize("hasAuthority('cob.test_mode')")
     public BusinessDateService.Day move(@RequestBody MoveIn data) {
         if (data.to() == null) {
             throw rw.corebanking.common.ApiException.invalid("required", "to");
@@ -87,7 +87,7 @@ public class BusinessDateController {
     public record SettingsIn(List<Integer> workingDays, Integer maxDaysAhead, Integer backValueDays) {}
 
     @PostMapping("/api/calendar/settings")
-    @PreAuthorize("hasRole('OPERATIONS')")
+    @PreAuthorize("hasAuthority('calendar.settings')")
     @org.springframework.web.bind.annotation.ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> settings(@RequestBody SettingsIn data) {
         return Map.of("approval_id", requests.settings(data.workingDays(), data.maxDaysAhead() == null ? -1 : data.maxDaysAhead(),
@@ -97,14 +97,14 @@ public class BusinessDateController {
     public record DayIn(LocalDate date, String kind, String name) {}
 
     @PostMapping("/api/calendar/days")
-    @PreAuthorize("hasRole('OPERATIONS')")
+    @PreAuthorize("hasAuthority('calendar.days')")
     @org.springframework.web.bind.annotation.ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> addDay(@RequestBody DayIn data) {
         return Map.of("approval_id", requests.addDay(data.date(), data.kind(), data.name(), CurrentStaff.get()));
     }
 
     @PostMapping("/api/calendar/days/{date}/remove")
-    @PreAuthorize("hasRole('OPERATIONS')")
+    @PreAuthorize("hasAuthority('calendar.days')")
     @org.springframework.web.bind.annotation.ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> removeDay(@PathVariable LocalDate date) {
         return Map.of("approval_id", requests.removeDay(date, CurrentStaff.get()));

@@ -5,7 +5,8 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
-import java.util.EnumSet;
+import java.util.HashSet;
+import java.util.TreeSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,7 +16,6 @@ import java.util.UUID;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
-import rw.corebanking.security.Role;
 
 @Repository
 public class StaffRepository {
@@ -35,16 +35,16 @@ public class StaffRepository {
     }
 
     public List<Staff> all() {
-        List<Staff> rows = jdbc.query("SELECT * FROM staff ORDER BY full_name", Map.of(), (rs, i) -> row(rs, EnumSet.noneOf(Role.class)));
-        Map<UUID, Set<Role>> roles = new HashMap<>();
+        List<Staff> rows = jdbc.query("SELECT * FROM staff ORDER BY full_name", Map.of(), (rs, i) -> row(rs, Set.of()));
+        Map<UUID, Set<String>> roles = new HashMap<>();
         jdbc.query("SELECT staff_id, role FROM staff_roles", rs -> {
-            roles.computeIfAbsent(rs.getObject("staff_id", UUID.class), k -> EnumSet.noneOf(Role.class)).add(Role.valueOf(rs.getString("role")));
+            roles.computeIfAbsent(rs.getObject("staff_id", UUID.class), k -> new TreeSet<>()).add(rs.getString("role"));
         });
-        return rows.stream().map(s -> withRoles(s, roles.getOrDefault(s.id(), EnumSet.noneOf(Role.class)))).toList();
+        return rows.stream().map(s -> withRoles(s, roles.getOrDefault(s.id(), new TreeSet<>()), Set.of())).toList();
     }
 
     public void insert(UUID id, String username, String fullName, String email, UUID branchId, String passwordHash,
-                       boolean mustChangePassword, Set<Role> roles, String createdBy) {
+                       boolean mustChangePassword, Set<String> roles, String createdBy) {
         jdbc.update("""
                 INSERT INTO staff (id, username, full_name, email, branch_id, password_hash, must_change_password, created_by)
                 VALUES (:id, :username, :fullName, :email, :branchId, :hash, :mustChange, :createdBy)
@@ -54,10 +54,10 @@ public class StaffRepository {
         setRoles(id, roles);
     }
 
-    public void setRoles(UUID id, Set<Role> roles) {
+    public void setRoles(UUID id, Set<String> roles) {
         jdbc.update("DELETE FROM staff_roles WHERE staff_id = :id", Map.of("id", id));
-        for (Role role : roles) {
-            jdbc.update("INSERT INTO staff_roles (staff_id, role) VALUES (:id, :role)", Map.of("id", id, "role", role.name()));
+        for (String role : roles) {
+            jdbc.update("INSERT INTO staff_roles (staff_id, role) VALUES (:id, :role)", Map.of("id", id, "role", role));
         }
     }
 
@@ -98,30 +98,34 @@ public class StaffRepository {
     }
 
     private Optional<Staff> one(String where, Object value) {
-        List<Staff> rows = jdbc.query("SELECT * FROM staff " + where, Map.of("v", value), (rs, i) -> row(rs, EnumSet.noneOf(Role.class)));
+        List<Staff> rows = jdbc.query("SELECT * FROM staff " + where, Map.of("v", value), (rs, i) -> row(rs, Set.of()));
         if (rows.isEmpty()) {
             return Optional.empty();
         }
         Staff s = rows.get(0);
-        Set<Role> roles = EnumSet.noneOf(Role.class);
-        jdbc.query("SELECT role FROM staff_roles WHERE staff_id = :id", Map.of("id", s.id()),
-                rs -> { roles.add(Role.valueOf(rs.getString("role"))); });
-        return Optional.of(withRoles(s, roles));
+        Set<String> roles = new TreeSet<>(jdbc.queryForList("SELECT role FROM staff_roles WHERE staff_id = :id", Map.of("id", s.id()), String.class));
+        return Optional.of(withRoles(s, roles, permissions(s.id())));
     }
 
-    private static Staff withRoles(Staff s, Set<Role> roles) {
+    /** What the person's active roles allow. */
+    public Set<String> permissions(UUID staff) {
+        return new HashSet<>(jdbc.queryForList("SELECT DISTINCT p.permission FROM staff_roles s JOIN roles r ON r.code = s.role AND r.active "
+                + "JOIN role_permissions p ON p.role_code = r.code WHERE s.staff_id = :id", Map.of("id", staff), String.class));
+    }
+
+    private static Staff withRoles(Staff s, Set<String> roles, Set<String> permissions) {
         return new Staff(s.id(), s.username(), s.fullName(), s.email(), s.branchId(), s.passwordHash(), s.mustChangePassword(),
                 s.mfaSecret(), s.mfaEnabled(), s.lastTotpStep(), s.active(), s.failedLogins(), s.lockedUntil(),
-                s.sessionVersion(), s.lastLoginAt(), s.createdAt(), roles);
+                s.sessionVersion(), s.lastLoginAt(), s.createdAt(), roles, permissions);
     }
 
-    private static Staff row(ResultSet rs, Set<Role> roles) throws SQLException {
+    private static Staff row(ResultSet rs, Set<String> roles) throws SQLException {
         return new Staff(rs.getObject("id", UUID.class), rs.getString("username"), rs.getString("full_name"),
                 rs.getString("email"), rs.getObject("branch_id", UUID.class), rs.getString("password_hash"),
                 rs.getBoolean("must_change_password"), rs.getString("mfa_secret"), rs.getBoolean("mfa_enabled"),
                 rs.getLong("last_totp_step"), rs.getBoolean("active"), rs.getInt("failed_logins"),
                 instant(rs, "locked_until"), rs.getInt("session_version"), instant(rs, "last_login_at"),
-                instant(rs, "created_at"), roles);
+                instant(rs, "created_at"), roles, Set.of());
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {

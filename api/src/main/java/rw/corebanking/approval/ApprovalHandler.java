@@ -10,8 +10,13 @@ public interface ApprovalHandler {
 
     String kind();
 
-    /** Who may approve (never the person who asked). */
+    /** The built-in role that may approve when this kind first appears (afterwards roles are changed as data). */
     Role checkerRole();
+
+    /** The permission needed to approve (never the person who asked). */
+    default String permission() {
+        return rw.corebanking.security.Permission.APPROVE + kind();
+    }
 
     /** Makes the change; returns a reference to what it made (e.g. a journal entry's reference). */
     String apply(JsonNode payload, UUID makerId, StaffPrincipal checker);

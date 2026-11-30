@@ -27,8 +27,6 @@ import rw.corebanking.security.StaffPrincipal;
 @RestController
 public class AmlController {
 
-    static final String READERS = "hasAnyRole('COMPLIANCE', 'AUDITOR')";
-
     private final AmlService aml;
     private final BusinessDateService days;
 
@@ -38,52 +36,52 @@ public class AmlController {
     }
 
     @GetMapping("/api/aml/rules")
-    @PreAuthorize(READERS)
+    @PreAuthorize("hasAuthority('aml.view')")
     public List<Map<String, Object>> rules() {
         return aml.rules();
     }
 
     @PutMapping("/api/aml/rules")
-    @PreAuthorize("hasRole('COMPLIANCE')")
+    @PreAuthorize("hasAuthority('aml.rules.change')")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> requestRules(@RequestBody List<AmlService.RuleIn> in) {
         return Map.of("approval_id", aml.requestRules(in, CurrentStaff.get()));
     }
 
     @GetMapping("/api/aml/alerts")
-    @PreAuthorize(READERS)
+    @PreAuthorize("hasAuthority('aml.view')")
     public List<Map<String, Object>> alerts(@RequestParam(required = false) String status, @RequestParam(required = false) UUID customer) {
         return aml.alerts(status, customer);
     }
 
     @PostMapping("/api/aml/alerts/{id}/decide")
-    @PreAuthorize("hasRole('COMPLIANCE')")
+    @PreAuthorize("hasAuthority('aml.decide')")
     public Map<String, Object> decide(@PathVariable UUID id, @RequestBody AmlService.DecisionIn in) {
         aml.decide(id, in, CurrentStaff.get());
         return Map.of("decided", true);
     }
 
     @GetMapping("/api/aml/cash-report")
-    @PreAuthorize(READERS)
+    @PreAuthorize("hasAuthority('aml.view')")
     public Map<String, Object> cashReport(@RequestParam(required = false) LocalDate from, @RequestParam(required = false) LocalDate to) {
         LocalDate t = to == null ? days.current().date() : to;
         return aml.cashReport(from == null ? t.withDayOfMonth(1) : from, t);
     }
 
     @GetMapping("/api/kyc/reviews")
-    @PreAuthorize("hasAnyRole('COMPLIANCE', 'AUDITOR', 'CUSTOMER_SERVICE', 'BRANCH_MANAGER')")
+    @PreAuthorize("hasAuthority('kyc.queue.view')")
     public List<Map<String, Object>> queue(@RequestParam(required = false) Integer within) {
         return aml.reviewQueue(within == null ? 30 : Math.max(0, Math.min(within, 365)));
     }
 
     @GetMapping("/api/customers/{id}/kyc-reviews")
-    @PreAuthorize("hasAnyRole('COMPLIANCE', 'AUDITOR', 'CUSTOMER_SERVICE', 'BRANCH_MANAGER')")
+    @PreAuthorize("hasAuthority('kyc.queue.view')")
     public List<Map<String, Object>> reviews(@PathVariable UUID id) {
         return aml.reviews(id);
     }
 
     @PostMapping("/api/customers/{id}/kyc-review")
-    @PreAuthorize("hasRole('COMPLIANCE')")
+    @PreAuthorize("hasAuthority('kyc.review')")
     public Map<String, Object> review(@PathVariable UUID id, @RequestBody AmlService.ReviewIn in) {
         return aml.review(id, in, CurrentStaff.get());
     }

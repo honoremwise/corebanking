@@ -10,7 +10,7 @@ import { message } from '../core/text';
   template: `
     <div class="page-head">
       <div><h1>Chart of accounts</h1><p class="muted">Headings group accounts; only postable accounts take entries. "System only" accounts (customer money, loans, interest) are never posted by hand.</p></div>
-      @if (session.has('FINANCE') && !adding()) { <button class="btn" type="button" (click)="adding.set(true)">Add an account</button> }
+      @if (session.can('gl.manage') && !adding()) { <button class="btn" type="button" (click)="adding.set(true)">Add an account</button> }
     </div>
     @if (error()) { <p class="alert error">{{ error() }}</p> }
     @if (adding()) {
@@ -33,7 +33,7 @@ import { message } from '../core/text';
     }
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Code</th><th>Name</th><th>Type</th><th>Currency</th><th>Posting</th>@if (session.has('FINANCE')) { <th></th> }</tr></thead>
+        <thead><tr><th>Code</th><th>Name</th><th>Type</th><th>Currency</th><th>Posting</th>@if (session.can('gl.manage')) { <th></th> }</tr></thead>
         <tbody>
           @for (a of accounts(); track a.id) {
             <tr [class.heading]="!a.postable">
@@ -48,7 +48,7 @@ import { message } from '../core/text';
               <td class="small">{{ typeName(a.type) }}</td>
               <td class="small">{{ a.currency }}</td>
               <td class="small">@if (a.postable) { {{ a.manual_posting ? 'Manual and system' : 'System only' }} } @else { <span class="muted">Heading</span> }</td>
-              @if (session.has('FINANCE')) {
+              @if (session.can('gl.manage')) {
                 <td class="nowrap">
                   @if (a.postable) {
                     @if (editing() === a.id) {

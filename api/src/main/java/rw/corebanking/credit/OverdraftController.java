@@ -17,8 +17,6 @@ import rw.corebanking.security.CurrentStaff;
 @RestController
 public class OverdraftController {
 
-    static final String READERS = "hasAnyRole('CREDIT_OFFICER', 'CREDIT_MANAGER', 'BRANCH_MANAGER', 'CUSTOMER_SERVICE', 'COMPLIANCE', 'AUDITOR', 'FINANCE')";
-
     private final OverdraftService overdrafts;
     private final Exposure exposure;
 
@@ -28,20 +26,20 @@ public class OverdraftController {
     }
 
     @GetMapping("/api/overdrafts")
-    @PreAuthorize(READERS)
+    @PreAuthorize("hasAuthority('overdraft.view')")
     public List<Map<String, Object>> list() {
         return overdrafts.list();
     }
 
     @PostMapping("/api/accounts/{id}/overdraft")
-    @PreAuthorize("hasRole('CREDIT_OFFICER')")
+    @PreAuthorize("hasAuthority('overdraft.request')")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> request(@PathVariable UUID id, @RequestBody OverdraftService.OverdraftIn in) {
         return Map.of("approval_id", overdrafts.request(id, in, CurrentStaff.get()));
     }
 
     @GetMapping("/api/customers/{id}/exposure")
-    @PreAuthorize(READERS)
+    @PreAuthorize("hasAuthority('customer.exposure.view')")
     public Map<String, Object> exposure(@PathVariable UUID id) {
         return Map.of("exposure", exposure.of(id), "single_obligor_limit", exposure.singleObligorLimit());
     }
@@ -53,7 +51,7 @@ public class OverdraftController {
     }
 
     @PutMapping("/api/bank-limits")
-    @PreAuthorize("hasRole('FINANCE')")
+    @PreAuthorize("hasAuthority('limits.change')")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> requestLimits(@RequestBody OverdraftService.LimitsIn in) {
         return Map.of("approval_id", overdrafts.requestLimits(in, CurrentStaff.get()));

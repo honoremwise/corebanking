@@ -59,7 +59,7 @@ export class CurrenciesPage implements OnInit {
   readonly error = signal<string | null>(null);
   readonly notice = signal<string | null>(null);
   readonly busy = signal(false);
-  readonly finance = () => this.session.has('FINANCE');
+  readonly finance = () => this.session.can('fx.rates.enter');
   entry: Record<string, { buy: string; mid: string; sell: string }> = {};
   effective = '';
 

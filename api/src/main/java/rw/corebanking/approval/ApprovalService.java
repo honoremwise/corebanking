@@ -79,7 +79,7 @@ public class ApprovalService {
         if (row.makerId().equals(checker.id())) {
             throw ApiException.conflict("own_request");
         }
-        if (!checker.has(handler.checkerRole())) {
+        if (!checker.can(handler.permission())) {
             throw new ApiException(HttpStatus.FORBIDDEN, "forbidden");
         }
         String result = handler.apply(read(row.payload()), row.makerId(), checker);
@@ -100,7 +100,7 @@ public class ApprovalService {
     public Approval reject(UUID id, String reason, StaffPrincipal by) {
         Row row = lock(id);
         boolean withdraw = row.makerId().equals(by.id());
-        if (!withdraw && !by.has(handlers.get(row.kind()).checkerRole())) {
+        if (!withdraw && !by.can(handlers.get(row.kind()).permission())) {
             throw new ApiException(HttpStatus.FORBIDDEN, "forbidden");
         }
         if (!withdraw && (reason == null || reason.isBlank())) {
@@ -129,7 +129,7 @@ public class ApprovalService {
 
     private boolean canDecide(String kind, UUID maker, StaffPrincipal me) {
         ApprovalHandler handler = handlers.get(kind);
-        return handler != null && !maker.equals(me.id()) && me.has(handler.checkerRole());
+        return handler != null && !maker.equals(me.id()) && me.can(handler.permission());
     }
 
     private record Row(String kind, UUID makerId, String payload) {}

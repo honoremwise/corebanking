@@ -55,11 +55,14 @@ public class Commands {
     private final rw.corebanking.account.AccountLedger accountLedger;
     private final rw.corebanking.loan.LoanService loans;
     private final rw.corebanking.cheque.ChequeService cheques;
+    private final rw.corebanking.role.PermissionCatalog catalog;
 
     public Commands(StaffService staffService, StaffRepository staff, NamedParameterJdbcTemplate jdbc, LedgerService ledger,
                     GlAccounts accounts, CustomerService customers, ApprovalService approvals,
                     rw.corebanking.account.AccountService accountService, rw.corebanking.account.AccountLedger accountLedger,
-                    rw.corebanking.loan.LoanService loans, rw.corebanking.cheque.ChequeService cheques) {
+                    rw.corebanking.loan.LoanService loans, rw.corebanking.cheque.ChequeService cheques,
+                    rw.corebanking.role.PermissionCatalog catalog) {
+        this.catalog = catalog;
         this.cheques = cheques;
         this.staffService = staffService;
         this.staff = staff;
@@ -99,7 +102,8 @@ public class Commands {
             return 2;
         }
         String password = password("Password for " + username + " (12 characters or more): ");
-        Staff s = staffService.create(username, name, options.get("email"), null, EnumSet.of(Role.ADMIN), password, false, "command line");
+        catalog.seed();
+        Staff s = staffService.create(username, name, options.get("email"), null, Set.of("ADMIN"), password, false, "command line");
         System.out.println("Administrator " + s.username() + " created. They register an authenticator app at their first sign-in.");
         return 0;
     }
@@ -108,21 +112,22 @@ public class Commands {
             new String[] {"HQ", "Head Office, Kigali"}, new String[] {"REM", "Remera branch"}, new String[] {"MUS", "Musanze branch"});
 
     private static final List<Object[]> DEMO_STAFF = List.of(
-            new Object[] {"finance.maker", "Aline Uwase (finance, demo)", EnumSet.of(Role.FINANCE)},
-            new Object[] {"finance.checker", "Eric Nkurunziza (finance, demo)", EnumSet.of(Role.FINANCE)},
-            new Object[] {"operations", "Diane Mukamana (operations, demo)", EnumSet.of(Role.OPERATIONS)},
-            new Object[] {"auditor", "Jean Habimana (internal audit, demo)", EnumSet.of(Role.AUDITOR)},
-            new Object[] {"customer.service", "Grace Ingabire (customer service, demo)", EnumSet.of(Role.CUSTOMER_SERVICE)},
-            new Object[] {"compliance", "Patrick Mugisha (compliance, demo)", EnumSet.of(Role.COMPLIANCE)},
-            new Object[] {"branch.manager", "Claude Habineza (branch manager, demo)", EnumSet.of(Role.BRANCH_MANAGER)},
-            new Object[] {"head.teller", "Solange Uwimana (head teller, demo)", EnumSet.of(Role.HEAD_TELLER)},
-            new Object[] {"teller", "Kevin Ndayishimiye (teller, demo)", EnumSet.of(Role.TELLER)},
-            new Object[] {"credit.officer", "Yvonne Umutoni (credit officer, demo)", EnumSet.of(Role.CREDIT_OFFICER)},
-            new Object[] {"credit.manager", "Olivier Niyonzima (credit manager, demo)", EnumSet.of(Role.CREDIT_MANAGER)});
+            new Object[] {"finance.maker", "Aline Uwase (finance, demo)", Set.of("FINANCE")},
+            new Object[] {"finance.checker", "Eric Nkurunziza (finance, demo)", Set.of("FINANCE")},
+            new Object[] {"operations", "Diane Mukamana (operations, demo)", Set.of("OPERATIONS")},
+            new Object[] {"auditor", "Jean Habimana (internal audit, demo)", Set.of("AUDITOR")},
+            new Object[] {"customer.service", "Grace Ingabire (customer service, demo)", Set.of("CUSTOMER_SERVICE")},
+            new Object[] {"compliance", "Patrick Mugisha (compliance, demo)", Set.of("COMPLIANCE")},
+            new Object[] {"branch.manager", "Claude Habineza (branch manager, demo)", Set.of("BRANCH_MANAGER")},
+            new Object[] {"head.teller", "Solange Uwimana (head teller, demo)", Set.of("HEAD_TELLER")},
+            new Object[] {"teller", "Kevin Ndayishimiye (teller, demo)", Set.of("TELLER")},
+            new Object[] {"credit.officer", "Yvonne Umutoni (credit officer, demo)", Set.of("CREDIT_OFFICER")},
+            new Object[] {"credit.manager", "Olivier Niyonzima (credit manager, demo)", Set.of("CREDIT_MANAGER")});
 
     /** Made-up branches, staff and opening balances, for a demonstration. Run again, it adds what is missing. */
     @SuppressWarnings("unchecked")
     private int seedDemo() {
+        catalog.seed();   // commands run before the application is ready: give the built-in roles their permissions first
         Map<String, UUID> branches = new HashMap<>();
         for (String[] b : BRANCHES) {
             jdbc.update("INSERT INTO branches (id, code, name) VALUES (:id, :code, :name) ON CONFLICT (code) DO NOTHING",
@@ -133,7 +138,7 @@ public class Commands {
         String password = missing ? password("One password for the demo staff (12 characters or more): ") : null;
         for (Object[] d : DEMO_STAFF) {
             if (staff.byUsername((String) d[0]).isEmpty()) {
-                staffService.create((String) d[0], (String) d[1], d[0] + "@demo-bank.rw", branches.get("HQ"), (Set<Role>) d[2], password, false, "seed-demo");
+                staffService.create((String) d[0], (String) d[1], d[0] + "@demo-bank.rw", branches.get("HQ"), (Set<String>) d[2], password, false, "seed-demo");
                 System.out.println("Demo staff: " + d[0]);
             }
             // Made-up addresses, so "Forgot your password?" can be tried (the demo sends email to Mailpit).

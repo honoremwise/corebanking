@@ -17,10 +17,6 @@ import rw.corebanking.security.CurrentStaff;
 @RestController
 public class StandingOrderController {
 
-    static final String READERS = "hasAnyRole('CUSTOMER_SERVICE', 'BRANCH_MANAGER', 'COMPLIANCE', 'TELLER', 'HEAD_TELLER', 'CREDIT_OFFICER', "
-            + "'CREDIT_MANAGER', 'AUDITOR', 'FINANCE')";
-    static final String SERVICE = "hasAnyRole('CUSTOMER_SERVICE', 'BRANCH_MANAGER')";
-
     private final StandingOrderService orders;
 
     public StandingOrderController(StandingOrderService orders) {
@@ -28,26 +24,26 @@ public class StandingOrderController {
     }
 
     @GetMapping("/api/standing-orders")
-    @PreAuthorize(READERS)
+    @PreAuthorize("hasAuthority('standing_order.view')")
     public List<Map<String, Object>> list(@RequestParam(required = false) UUID account, @RequestParam(required = false) String status) {
         return orders.list(account, status);
     }
 
     @GetMapping("/api/standing-orders/{id}/runs")
-    @PreAuthorize(READERS)
+    @PreAuthorize("hasAuthority('standing_order.view')")
     public List<Map<String, Object>> runs(@PathVariable UUID id) {
         return orders.runs(id);
     }
 
     @PostMapping("/api/standing-orders")
-    @PreAuthorize(SERVICE)
+    @PreAuthorize("hasAuthority('standing_order.create')")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> create(@RequestBody StandingOrderService.OrderIn in) {
         return orders.create(in, CurrentStaff.get());
     }
 
     @PostMapping("/api/standing-orders/{id}/cancel")
-    @PreAuthorize(SERVICE)
+    @PreAuthorize("hasAuthority('standing_order.cancel')")
     public Map<String, Object> cancel(@PathVariable UUID id) {
         orders.cancel(id, CurrentStaff.get());
         return Map.of("cancelled", true);

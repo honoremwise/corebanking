@@ -35,14 +35,14 @@ public class TaxController {
     public record ExemptionIn(Boolean exempt, String reason) {}
 
     @GetMapping("/api/reports/withholding-tax")
-    @PreAuthorize("hasAnyRole('FINANCE', 'AUDITOR')")
+    @PreAuthorize("hasAuthority('report.withholding_tax')")
     public Map<String, Object> report(@RequestParam(required = false) LocalDate from, @RequestParam(required = false) LocalDate to) {
         LocalDate t = to == null ? days.current().date() : to;
         return tax.report(from == null ? t.withDayOfMonth(1) : from, t);
     }
 
     @PostMapping("/api/customers/{id}/tax-exemption")
-    @PreAuthorize("hasAnyRole('CUSTOMER_SERVICE', 'COMPLIANCE')")
+    @PreAuthorize("hasAuthority('customer.tax_exemption')")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> exemption(@PathVariable UUID id, @RequestBody ExemptionIn in) {
         return Map.of("approval_id", tax.requestExemption(id, Boolean.TRUE.equals(in.exempt()), in.reason(), CurrentStaff.get()));

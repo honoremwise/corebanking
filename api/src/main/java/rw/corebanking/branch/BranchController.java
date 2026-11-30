@@ -49,7 +49,7 @@ public class BranchController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAuthority('branch.manage')")
     @Transactional
     public Branch create(@Valid @RequestBody BranchIn data) {
         UUID id = UUID.randomUUID();
@@ -64,7 +64,7 @@ public class BranchController {
     }
 
     @PutMapping("/{id}")
-    @PreAuthorize("hasRole('ADMIN')")
+    @PreAuthorize("hasAuthority('branch.manage')")
     @Transactional
     public Branch update(@PathVariable UUID id, @Valid @RequestBody BranchIn data) {
         int changed = jdbc.update("UPDATE branches SET name = :name, active = :active WHERE id = :id",

@@ -19,10 +19,6 @@ import rw.corebanking.security.CurrentStaff;
 @RestController
 public class LoanController {
 
-    static final String READERS = "hasAnyRole('CREDIT_OFFICER', 'CREDIT_MANAGER', 'BRANCH_MANAGER', 'CUSTOMER_SERVICE', 'TELLER', "
-            + "'HEAD_TELLER', 'COMPLIANCE', 'AUDITOR', 'FINANCE')";
-    static final String REPAYERS = "hasAnyRole('CREDIT_OFFICER', 'CUSTOMER_SERVICE', 'TELLER', 'HEAD_TELLER', 'BRANCH_MANAGER')";
-
     private final LoanService loans;
 
     public LoanController(LoanService loans) {
@@ -34,71 +30,71 @@ public class LoanController {
     public record ReasonIn(String reason) {}
 
     @GetMapping("/api/loan-products")
-    @PreAuthorize(READERS)
+    @PreAuthorize("hasAuthority('loan.view')")
     public List<Map<String, Object>> products() {
         return loans.products();
     }
 
     @PostMapping("/api/loan-products")
-    @PreAuthorize("hasRole('FINANCE')")
+    @PreAuthorize("hasAuthority('loan.product.manage')")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> requestProduct(@RequestBody LoanService.ProductIn in) {
         return Map.of("approval_id", loans.requestProduct(in, CurrentStaff.get()));
     }
 
     @GetMapping("/api/loan-classes")
-    @PreAuthorize(READERS)
+    @PreAuthorize("hasAuthority('loan.view')")
     public List<Map<String, Object>> classes() {
         return loans.classes();
     }
 
     @PutMapping("/api/loan-classes")
-    @PreAuthorize("hasRole('FINANCE')")
+    @PreAuthorize("hasAuthority('loan.classes.change')")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> requestClasses(@RequestBody List<LoanService.ClassIn> in) {
         return Map.of("approval_id", loans.requestClasses(in, CurrentStaff.get()));
     }
 
     @GetMapping("/api/loans")
-    @PreAuthorize(READERS)
+    @PreAuthorize("hasAuthority('loan.view')")
     public List<Map<String, Object>> list(@RequestParam(required = false) UUID customer, @RequestParam(required = false) String status,
                                           @RequestParam(required = false) String q) {
         return loans.list(customer, status, q);
     }
 
     @GetMapping("/api/loans/portfolio")
-    @PreAuthorize(READERS)
+    @PreAuthorize("hasAuthority('loan.view')")
     public Map<String, Object> portfolio() {
         return loans.portfolio();
     }
 
     @GetMapping("/api/loans/{id}")
-    @PreAuthorize(READERS)
+    @PreAuthorize("hasAuthority('loan.view')")
     public Map<String, Object> get(@PathVariable UUID id) {
         return loans.get(id);
     }
 
     @PostMapping("/api/loans/preview")
-    @PreAuthorize(READERS)
+    @PreAuthorize("hasAuthority('loan.view')")
     public Map<String, Object> preview(@RequestBody LoanService.PreviewIn in) {
         return loans.preview(in);
     }
 
     @PostMapping("/api/loans")
-    @PreAuthorize("hasRole('CREDIT_OFFICER')")
+    @PreAuthorize("hasAuthority('loan.apply')")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> apply(@RequestBody LoanService.ApplyIn in) {
         return loans.apply(in, CurrentStaff.get());
     }
 
     @PostMapping("/api/loans/{id}/repayments")
-    @PreAuthorize(REPAYERS)
+    @PreAuthorize("hasAuthority('loan.repay')")
     public Map<String, Object> repay(@PathVariable UUID id, @RequestBody RepayIn in) {
         return loans.repay(id, in.amount(), CurrentStaff.get());
     }
 
     @PostMapping("/api/loans/{id}/write-off")
-    @PreAuthorize("hasRole('CREDIT_MANAGER')")
+    @PreAuthorize("hasAuthority('loan.write_off')")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> writeOff(@PathVariable UUID id, @RequestBody ReasonIn in) {
         return Map.of("approval_id", loans.requestWriteOff(id, in.reason(), CurrentStaff.get()));

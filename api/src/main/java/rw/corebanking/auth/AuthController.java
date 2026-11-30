@@ -21,7 +21,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -265,8 +264,7 @@ public class AuthController {
         staff.loginSucceeded(s.id(), step, now);
         Staff fresh = staff.byId(s.id()).orElseThrow();
         StaffPrincipal principal = fresh.principal();
-        List<SimpleGrantedAuthority> authorities = principal.roles().stream()
-                .map(r -> new SimpleGrantedAuthority("ROLE_" + r.name())).toList();
+        var authorities = principal.authorities();
         request.changeSessionId();
         HttpSession session = request.getSession();
         session.removeAttribute(PENDING);

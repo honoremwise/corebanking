@@ -14,7 +14,7 @@ import { amount, message } from '../core/text';
         Cheques on other banks go through clearing, which is not connected.</p></div></div>
     @if (notice()) { <p class="alert ok">{{ notice() }}</p> }
     @if (error()) { <p class="alert error" role="alert">{{ error() }}</p> }
-    @if (session.has('CUSTOMER_SERVICE', 'BRANCH_MANAGER', 'TELLER', 'HEAD_TELLER')) {
+    @if (session.can('cheque.present')) {
       <form class="sheet grid" (ngSubmit)="present()">
         <h2 class="wide">Present a cheque</h2>
         <label>Drawn on account<input name="dr" class="ref" [(ngModel)]="drawer" required placeholder="1000 0000 0012"></label>
@@ -25,7 +25,7 @@ import { amount, message } from '../core/text';
         <div class="wide actions"><button class="btn" type="submit" [disabled]="busy()">Pay the cheque</button></div>
       </form>
     }
-    @if (session.has('BRANCH_MANAGER', 'COMPLIANCE', 'AUDITOR', 'FINANCE', 'CREDIT_MANAGER')) {
+    @if (session.can('cheque.returned.view')) {
       <h2>Returned unpaid (last 30 days)</h2>
       <div class="table-wrap"><table>
         <thead><tr><th>Day</th><th>Cheque</th><th>Drawer</th><th>Account</th><th>Payee account</th><th class="num">Amount</th><th>Why</th></tr></thead>
@@ -54,7 +54,7 @@ export class ChequesPage implements OnInit {
   }
 
   load(): void {
-    if (this.session.has('BRANCH_MANAGER', 'COMPLIANCE', 'AUDITOR', 'FINANCE', 'CREDIT_MANAGER')) {
+    if (this.session.can('cheque.returned.view')) {
       this.api.returnedCheques().subscribe((r) => this.returned.set(r));
     }
   }

@@ -119,7 +119,7 @@ export class CalendarPage implements OnInit {
   readonly notice = signal<string | null>(null);
   readonly busy = signal(false);
   readonly confirming = signal(false);
-  readonly canRun = computed(() => this.session.has('OPERATIONS'));
+  readonly canRun = computed(() => this.session.can('cob.run', 'cob.test_mode', 'calendar.settings', 'calendar.days'));
   readonly weekdays = WEEKDAYS;
   ahead = 4;
   back = 30;

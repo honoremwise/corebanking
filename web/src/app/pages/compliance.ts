@@ -40,7 +40,7 @@ type Tab = 'alerts' | 'kyc' | 'rules' | 'cash';
             <td>{{ a.status }}@if (a.str_reference) { <span class="muted small"> {{ a.str_reference }}</span> }</td></tr>
         } @empty { <tr><td colspan="8" class="muted">No alerts.</td></tr> }</tbody></table></div>
       @if (picked(); as a) {
-        @if (a.status === 'OPEN' && session.has('COMPLIANCE')) {
+        @if (a.status === 'OPEN' && session.can('aml.decide')) {
           <form class="sheet grid" style="margin-top:12px" (ngSubmit)="decide(a.id)">
             <h2 class="wide">Decide {{ a.number }}</h2>
             <label>Outcome<select name="out" [(ngModel)]="outcome"><option value="CLOSED">Explained: close</option><option value="REPORTED">Suspicious: reported to the FIU</option></select></label>
@@ -63,7 +63,7 @@ type Tab = 'alerts' | 'kyc' | 'rules' | 'cash';
             <td>{{ k.risk_rating }}</td><td>{{ k.branch_code }}</td>
             <td class="nowrap">@if (k.overdue) { <span class="tag bad">{{ k.kyc_review_due }}</span> } @else { {{ k.kyc_review_due }} }</td>
             <td class="nowrap">{{ k.last_kyc_review ?? '—' }}</td><td class="num">{{ k.open_alerts }}</td>
-            <td>@if (session.has('COMPLIANCE')) { <button class="btn ghost small" type="button" (click)="review(k.id)">Record review</button> }</td></tr>
+            <td>@if (session.can('kyc.review')) { <button class="btn ghost small" type="button" (click)="review(k.id)">Record review</button> }</td></tr>
         } @empty { <tr><td colspan="7" class="muted">No reviews due.</td></tr> }</tbody></table></div>
     }
 
@@ -72,10 +72,10 @@ type Tab = 'alerts' | 'kyc' | 'rules' | 'cash';
         <thead><tr><th>Rule</th><th>What it looks for</th><th class="num">Threshold (RWF)</th><th>On</th></tr></thead>
         <tbody>@for (r of rules(); track r.code) {
           <tr><td><b>{{ r.name }}</b></td><td class="small">{{ r.description }}</td>
-            <td class="num">@if (session.has('COMPLIANCE')) { <input class="num" style="width:130px" [name]="'t' + r.code" [(ngModel)]="r.threshold"> } @else { {{ fmt(r.threshold) }} }</td>
-            <td>@if (session.has('COMPLIANCE')) { <input type="checkbox" [name]="'e' + r.code" [(ngModel)]="r.enabled"> } @else { {{ r.enabled ? 'Yes' : 'No' }} }</td></tr>
+            <td class="num">@if (session.can('aml.rules.change')) { <input class="num" style="width:130px" [name]="'t' + r.code" [(ngModel)]="r.threshold"> } @else { {{ fmt(r.threshold) }} }</td>
+            <td>@if (session.can('aml.rules.change')) { <input type="checkbox" [name]="'e' + r.code" [(ngModel)]="r.enabled"> } @else { {{ r.enabled ? 'Yes' : 'No' }} }</td></tr>
         }</tbody></table></div>
-      @if (session.has('COMPLIANCE')) { <button class="btn ghost" type="button" style="margin-top:8px" (click)="saveRules()" [disabled]="busy()">Ask another compliance officer</button> }
+      @if (session.can('aml.rules.change')) { <button class="btn ghost" type="button" style="margin-top:8px" (click)="saveRules()" [disabled]="busy()">Ask another compliance officer</button> }
     }
 
     @if (tab() === 'cash') {
