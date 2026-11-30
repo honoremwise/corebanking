@@ -42,6 +42,21 @@ public class LoanController {
         return Map.of("approval_id", loans.requestProduct(in, CurrentStaff.get()));
     }
 
+    @PutMapping("/api/loan-products/{code}")
+    @PreAuthorize("hasAuthority('loan.product.manage')")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Map<String, Object> changeProduct(@PathVariable String code, @RequestBody LoanService.ProductIn in) {
+        LoanService.ProductIn withCode = new LoanService.ProductIn(code, in.name(), in.method(), in.interestRate(), in.minAmount(), in.maxAmount(),
+                in.minTerm(), in.maxTerm(), in.graceMonths(), in.feePercent(), in.gls(), in.classes(), in.status());
+        return Map.of("approval_id", loans.requestProduct(withCode, true, CurrentStaff.get()));
+    }
+
+    @GetMapping("/api/loan-products/gl-roles")
+    @PreAuthorize("hasAuthority('loan.view')")
+    public List<Map<String, Object>> glRoles() {
+        return loans.glRoles();
+    }
+
     @GetMapping("/api/loan-classes")
     @PreAuthorize("hasAuthority('loan.view')")
     public List<Map<String, Object>> classes() {
