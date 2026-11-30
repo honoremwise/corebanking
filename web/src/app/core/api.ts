@@ -254,6 +254,12 @@ export class Api {
   // Loans
   loanProducts(): Observable<LoanProduct[]> { return this.http.get<LoanProduct[]>('/api/loan-products'); }
   newLoanProduct(p: Record<string, unknown>): Observable<{ approval_id: string }> { return this.http.post<{ approval_id: string }>('/api/loan-products', p); }
+  changeLoanProduct(code: string, p: Record<string, unknown>): Observable<{ approval_id: string }> {
+    return this.http.put<{ approval_id: string }>(`/api/loan-products/${code}`, p);
+  }
+  loanGlRoles(): Observable<{ key: string; label: string; default: string; type: string }[]> {
+    return this.http.get<{ key: string; label: string; default: string; type: string }[]>('/api/loan-products/gl-roles');
+  }
   loanClasses(): Observable<LoanClass[]> { return this.http.get<LoanClass[]>('/api/loan-classes'); }
   saveLoanClasses(c: LoanClass[]): Observable<{ approval_id: string }> { return this.http.put<{ approval_id: string }>('/api/loan-classes', c); }
   loans(f: { customer?: string; status?: string; q?: string }): Observable<LoanRow[]> { return this.http.get<LoanRow[]>('/api/loans', { params: params(f) }); }
@@ -358,6 +364,7 @@ export interface RoleIn { code?: string; name: string; description: string | nul
 export interface LoanProduct {
   id: string; code: string; name: string; method: 'ANNUITY' | 'DECLINING' | 'FLAT'; interest_rate: string; min_amount: string; max_amount: string;
   min_term: number; max_term: number; grace_months: number; fee_percent: string; status: string;
+  gls: Record<string, string | null>; classes: LoanClass[]; loans: number;
 }
 export interface LoanClass { code: string; name?: string; min_days_past_due: number; provision_percent: string }
 export interface LoanRow {

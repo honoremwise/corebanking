@@ -2,7 +2,7 @@ import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { Observable } from 'rxjs';
-import { AccountRow, Api, CustomerRow, Loan, LoanClass, LoanPreview, LoanProduct, LoanRow, Portfolio, problem } from '../core/api';
+import { Api, AccountRow, CustomerRow, GlAccount, Loan, LoanClass, LoanPreview, LoanProduct, LoanRow, Portfolio, problem } from '../core/api';
 import { Session } from '../core/session';
 import { amount, message } from '../core/text';
 
@@ -97,16 +97,18 @@ const clean = (v: string | number | null | undefined) => String(v ?? '').replace
     <section class="sheet" style="margin-top:16px">
       <h2>Loan products</h2>
       <div class="table-wrap"><table>
-        <thead><tr><th>Code</th><th>Name</th><th>Method</th><th class="num">Rate</th><th class="num">Amount</th><th class="num">Term</th><th class="num">Grace</th><th class="num">Fee</th></tr></thead>
+        <thead><tr><th>Code</th><th>Name</th><th>Method</th><th class="num">Rate</th><th class="num">Amount</th><th class="num">Term</th><th class="num">Grace</th><th class="num">Fee</th><th>Set-up</th><th></th></tr></thead>
         <tbody>@for (p of products(); track p.id) {
           <tr><td class="ref">{{ p.code }}</td><td>{{ p.name }}</td><td class="small">{{ method(p.method) }}</td><td class="num">{{ p.interest_rate }}%</td>
             <td class="num small">{{ fmt(p.min_amount) }} – {{ fmt(p.max_amount) }}</td><td class="num">{{ p.min_term }}–{{ p.max_term }} m</td>
-            <td class="num">{{ p.grace_months }} m</td><td class="num">{{ p.fee_percent }}%</td></tr>
-        } @empty { <tr><td colspan="8" class="muted">No loan products yet.</td></tr> }</tbody></table></div>
+            <td class="num">{{ p.grace_months }} m</td><td class="num">{{ p.fee_percent }}%</td>
+            <td class="small">{{ ownGls(p) }} own GLs · {{ p.classes.length ? 'own classes' : 'bank classes' }}@if (p.status === 'RETIRED') { · <span class="tag bad">retired</span> }</td>
+            <td>@if (session.can('loan.product.manage')) { <button class="btn ghost small" type="button" (click)="edit(p)">Change</button> }</td></tr>
+        } @empty { <tr><td colspan="10" class="muted">No loan products yet.</td></tr> }</tbody></table></div>
       @if (session.can('loan.product.manage')) {
-        <h2 style="margin-top:16px">New loan product</h2>
+        <h2 style="margin-top:16px">{{ changing ? 'Change loan product ' + np['code'] : 'New loan product' }}</h2>
         <form class="grid" (ngSubmit)="newProduct()">
-          <label>Code<input name="pcode" [(ngModel)]="np.code" maxlength="20" required></label>
+          <label>Code<input name="pcode" [(ngModel)]="np.code" maxlength="20" required [disabled]="changing"></label>
           <label class="wide-2">Name<input name="pname" [(ngModel)]="np.name" maxlength="120" required></label>
           <label>Method<select name="pmethod" [(ngModel)]="np.method">@for (m of methods; track m[0]) { <option [value]="m[0]">{{ m[1] }}</option> }</select></label>
           <label>Interest rate (% a year)<input name="prate" class="num" [(ngModel)]="np.interest_rate" required></label>
@@ -116,9 +118,25 @@ const clean = (v: string | number | null | undefined) => String(v ?? '').replace
           <label>Shortest term (months)<input name="pmint" class="num" [(ngModel)]="np.min_term" required></label>
           <label>Longest term (months)<input name="pmaxt" class="num" [(ngModel)]="np.max_term" required></label>
           <label>Grace (months, interest only)<input name="pgrace" class="num" [(ngModel)]="np.grace_months"></label>
-          <div class="wide actions"><button class="btn" type="submit" [disabled]="busy()">Ask for approval</button></div>
+          @if (changing) { <label>Status<select name="pstat" [(ngModel)]="np.status"><option value="ACTIVE">Active</option><option value="RETIRED">Retired (no new loans)</option></select></label> }
+          <h3 class="wide" style="margin:8px 0 0">GLs <span class="muted small">(empty: the bank's lending GL; fixed once the product has loans)</span></h3>
+          @for (r of glRoles(); track r.key) {
+            <label>{{ r.label }}<select [name]="'gl-' + r.key" [(ngModel)]="glPick[r.key]">
+              <option value="">Bank's ({{ r.default }})</option>
+              @for (g of glsOfType(r.type); track g.id) { <option [value]="g.code">{{ g.code }} · {{ g.name }}</option> }</select></label>
+          }
+          <label class="check wide"><input type="checkbox" name="ownc" [(ngModel)]="ownClasses"><span>Own classes and provision rates (otherwise the bank's)</span></label>
+          @if (ownClasses) {
+            @for (k of productClasses; track k.code) {
+              <label>{{ k.code }} from (days)<input class="num" [name]="'pcd' + k.code" [(ngModel)]="k.min_days_past_due"></label>
+              <label>{{ k.code }} provision (%)<input class="num" [name]="'pcp' + k.code" [(ngModel)]="k.provision_percent"></label>
+            }
+          }
+          <div class="wide actions">@if (changing) { <button class="btn ghost" type="button" (click)="resetProduct()">Cancel</button> }
+            <button class="btn" type="submit" [disabled]="busy()">Ask for approval</button></div>
         </form>
-        <p class="muted small">Another finance officer approves. The fee is earned over the term (IFRS 9), a share on each due date.</p>
+        <p class="muted small">Another finance officer approves. The fee is earned over the term (IFRS 9), a share on each due date.
+          A rate change applies to new loans.</p>
       }
     </section>
 
@@ -165,6 +183,12 @@ export class LoansPage implements OnInit {
   purpose = '';
   sector = 'PERSONAL';
   readonly sectors = Object.entries(SECTORS);
+  changing = false;
+  glPick: Record<string, string> = {};
+  ownClasses = false;
+  productClasses: LoanClass[] = [];
+  readonly glRoles = signal<{ key: string; label: string; default: string; type: string }[]>([]);
+  readonly glAccounts = signal<GlAccount[]>([]);
   np: Record<string, string> = { code: '', name: '', method: 'ANNUITY', interest_rate: '', fee_percent: '0', min_amount: '', max_amount: '',
     min_term: '1', max_term: '60', grace_months: '0' };
 
@@ -172,7 +196,11 @@ export class LoansPage implements OnInit {
     this.load();
     this.api.portfolio().subscribe({ next: (b) => this.book.set(b) });
     this.api.loanProducts().subscribe({ next: (p) => { this.products.set(p); this.activeProducts.set(p.filter((x) => x.status === 'ACTIVE')); } });
-    this.api.loanClasses().subscribe({ next: (c) => this.classes.set(c) });
+    this.api.loanClasses().subscribe({ next: (c) => { this.classes.set(c); this.productClasses = c.map((k) => ({ ...k })); } });
+    if (this.session.can('loan.product.manage')) {
+      this.api.loanGlRoles().subscribe((r) => this.glRoles.set(r));
+      this.api.glAccounts().subscribe((g) => this.glAccounts.set(g));
+    }
   }
 
   load(): void {
@@ -216,9 +244,43 @@ export class LoansPage implements OnInit {
   newProduct(): void {
     const p: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(this.np)) {
-      p[k] = ['min_term', 'max_term', 'grace_months'].includes(k) ? Number(clean(v)) : ['code', 'name', 'method'].includes(k) ? v : clean(v);
+      p[k] = ['min_term', 'max_term', 'grace_months'].includes(k) ? Number(clean(v)) : ['code', 'name', 'method', 'status'].includes(k) ? v : clean(v);
     }
-    this.run(this.api.newLoanProduct(p), () => 'The product is waiting for another finance officer.');
+    const gls: Record<string, string> = {};
+    for (const [k, v] of Object.entries(this.glPick)) if (v) gls[k] = v;
+    p['gls'] = gls;
+    p['classes'] = this.ownClasses ? this.productClasses.map((k) => ({ code: k.code, min_days_past_due: Number(k.min_days_past_due),
+      provision_percent: clean(String(k.provision_percent)) })) : [];
+    const call = this.changing ? this.api.changeLoanProduct(String(this.np['code']), p) : this.api.newLoanProduct(p);
+    this.run(call, () => { this.resetProduct(); return 'The product is waiting for another finance officer.'; });
+  }
+
+  ownGls(p: LoanProduct): number {
+    return Object.values(p.gls ?? {}).filter((v) => !!v).length;
+  }
+
+  glsOfType(t: string): GlAccount[] {
+    return this.glAccounts().filter((g) => g.type === t && g.postable && g.active && g.currency.trim() === 'RWF');
+  }
+
+  edit(p: LoanProduct): void {
+    this.changing = true;
+    this.np = { code: p.code, name: p.name, method: p.method, interest_rate: String(p.interest_rate), fee_percent: String(p.fee_percent),
+      min_amount: String(p.min_amount), max_amount: String(p.max_amount), min_term: String(p.min_term), max_term: String(p.max_term),
+      grace_months: String(p.grace_months), status: p.status };
+    this.glPick = {};
+    for (const [k, v] of Object.entries(p.gls ?? {})) this.glPick[k] = v ?? '';
+    this.ownClasses = p.classes.length > 0;
+    this.productClasses = (p.classes.length ? p.classes : this.classes()).map((k) => ({ ...k }));
+  }
+
+  resetProduct(): void {
+    this.changing = false;
+    this.np = { code: '', name: '', method: 'ANNUITY', interest_rate: '', fee_percent: '0', min_amount: '', max_amount: '',
+      min_term: '1', max_term: '60', grace_months: '0' };
+    this.glPick = {};
+    this.ownClasses = false;
+    this.productClasses = this.classes().map((k) => ({ ...k }));
   }
 
   saveClasses(): void {

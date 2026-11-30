@@ -183,6 +183,9 @@ const MESSAGES: Record<string, string> = {
   duplicate_role: 'A role with this code already exists.',
   count_every_currency: 'Count every currency in the till.',
   deposit_currency_mismatch: 'The deposit is paid from and into accounts in its own currency.',
+  gl_locked: 'This product already has loans on its GLs: they cannot change.',
+  unknown_gl: 'Unknown, closed or non-posting GL account.',
+  wrong_gl_type_asset: 'Choose an asset GL.',
   unknown: 'Something went wrong. Try again.',
 };
 

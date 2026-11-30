@@ -77,20 +77,64 @@ public class LoanService {
     // ---- products ------------------------------------------------------------------------------------------------
 
     public record ProductIn(String code, String name, String method, BigDecimal interestRate, BigDecimal minAmount,
-                            BigDecimal maxAmount, Integer minTerm, Integer maxTerm, Integer graceMonths, BigDecimal feePercent) {}
+                            BigDecimal maxAmount, Integer minTerm, Integer maxTerm, Integer graceMonths, BigDecimal feePercent,
+                            Map<String, String> gls, List<ClassIn> classes, String status) {}
+
+    /** A lending GL a product may set: its column, the bank's default, and the type it must be. */
+    record GlRole(String key, String column, String defaultCode, String type, String label) {}
+
+    static final List<GlRole> GL_ROLES = List.of(
+            new GlRole("loans", "loans_gl_id", LOANS, "ASSET", "Loans"),
+            new GlRole("interest_receivable", "interest_receivable_gl_id", INTEREST_RECEIVABLE, "ASSET", "Interest due"),
+            new GlRole("interest_income", "interest_income_gl_id", INTEREST_INCOME, "INCOME", "Interest income"),
+            new GlRole("fee_income", "fee_income_gl_id", FEES, "INCOME", "Fee income"),
+            new GlRole("deferred_fee", "deferred_fee_gl_id", DEFERRED_FEES, "LIABILITY", "Fees not yet earned"),
+            new GlRole("provision", "provision_gl_id", PROVISIONS, "ASSET", "Provisions"),
+            new GlRole("provision_expense", "provision_expense_gl_id", PROVISION_EXPENSE, "EXPENSE", "Provision expense"),
+            new GlRole("suspense", "suspense_gl_id", SUSPENSE, "LIABILITY", "Interest in suspense"));
 
     public List<Map<String, Object>> products() {
-        return jdbc.queryForList("SELECT * FROM loan_products ORDER BY code", Map.of());
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> r : jdbc.queryForList("SELECT * FROM loan_products ORDER BY code", Map.of())) {
+            Map<String, Object> x = new LinkedHashMap<>(r);
+            Map<String, Object> gls = new LinkedHashMap<>();
+            for (GlRole g : GL_ROLES) {
+                Object id = x.remove(g.column());
+                gls.put(g.key(), id == null ? null : jdbc.queryForObject("SELECT code FROM gl_accounts WHERE id = :id", Map.of("id", id), String.class));
+            }
+            x.put("gls", gls);
+            x.put("classes", jdbc.queryForList("""
+                    SELECT c.code, k.name, c.min_days_past_due, c.provision_percent FROM loan_product_classes c JOIN loan_classes k ON k.code = c.code
+                    WHERE c.product_id = :p ORDER BY c.min_days_past_due
+                    """, Map.of("p", r.get("id"))));
+            x.put("loans", jdbc.queryForObject("SELECT count(*) FROM loans WHERE product_id = :p", Map.of("p", r.get("id")), Integer.class));
+            out.add(x);
+        }
+        return out;
+    }
+
+    public List<Map<String, Object>> glRoles() {
+        return GL_ROLES.stream().map(g -> Map.<String, Object>of("key", g.key(), "label", g.label(), "default", g.defaultCode(), "type", g.type())).toList();
+    }
+
+    /** New product (code not yet used) or a change to one (the code of an existing product). */
+    @Transactional
+    public UUID requestProduct(ProductIn in, StaffPrincipal maker) {
+        return requestProduct(in, false, maker);
     }
 
     @Transactional
-    public UUID requestProduct(ProductIn in, StaffPrincipal maker) {
+    public UUID requestProduct(ProductIn in, boolean changing, StaffPrincipal maker) {
         String code = in.code() == null ? "" : in.code().trim().toUpperCase(Locale.ROOT);
         if (!code.matches("[A-Z0-9-]{2,20}")) {
             throw ApiException.invalid("invalid", "code");
         }
-        if (exists("SELECT count(*) FROM loan_products WHERE code = :c", code)) {
+        List<Map<String, Object>> existing = jdbc.queryForList("SELECT * FROM loan_products WHERE code = :c", Map.of("c", code));
+        if (!changing && !existing.isEmpty()) {
             throw ApiException.invalid("duplicate", "code");
+        }
+        if (changing && existing.isEmpty()) {
+            throw ApiException.notFound();
         }
         if (in.name() == null || in.name().isBlank() || in.name().length() > 120) {
             throw ApiException.invalid("required", "name");
@@ -124,7 +168,41 @@ public class LoanService {
         if (fee.signum() < 0 || fee.compareTo(new BigDecimal("20")) > 0) {
             throw ApiException.invalid("invalid", "fee_percent");
         }
+        String status = in.status() == null || in.status().isBlank() ? "ACTIVE" : in.status().trim().toUpperCase(Locale.ROOT);
+        if (!List.of("ACTIVE", "RETIRED").contains(status)) {
+            throw ApiException.invalid("invalid", "status");
+        }
+        // GLs: each must be a postable RWF account of the right type; empty means the bank's lending GL.
+        Map<String, String> gls = new LinkedHashMap<>();
+        for (GlRole g : GL_ROLES) {
+            String given = in.gls() == null ? null : in.gls().get(g.key());
+            if (given == null || given.isBlank()) {
+                gls.put(g.key(), null);
+                continue;
+            }
+            List<Map<String, Object>> found = jdbc.queryForList("SELECT * FROM gl_accounts WHERE code = :c", Map.of("c", given.trim()));
+            if (found.isEmpty() || !Boolean.TRUE.equals(found.get(0).get("postable")) || !Boolean.TRUE.equals(found.get(0).get("active"))) {
+                throw ApiException.invalid("unknown_gl", "gls." + g.key());
+            }
+            if (!g.type().equals(found.get(0).get("type")) || !"RWF".equals(((String) found.get(0).get("currency")).trim())) {
+                throw ApiException.invalid("wrong_gl_type_" + g.type().toLowerCase(Locale.ROOT), "gls." + g.key());
+            }
+            gls.put(g.key(), given.trim());
+        }
+        if (changing) {
+            Map<String, Object> e = existing.get(0);
+            Integer used = jdbc.queryForObject("SELECT count(*) FROM loans WHERE product_id = :p", Map.of("p", e.get("id")), Integer.class);
+            for (GlRole g : GL_ROLES) {
+                Object id = e.get(g.column());
+                String was = id == null ? null : jdbc.queryForObject("SELECT code FROM gl_accounts WHERE id = :id", Map.of("id", id), String.class);
+                if (used != null && used > 0 && !java.util.Objects.equals(was, gls.get(g.key()))) {
+                    throw ApiException.invalid("gl_locked", "gls." + g.key());   // its loans' balances already sit on the old GL
+                }
+            }
+        }
+        List<Map<String, Object>> classes = in.classes() == null || in.classes().isEmpty() ? List.of() : checkClasses(in.classes());
         Map<String, Object> p = new LinkedHashMap<>();
+        p.put("changing", changing);
         p.put("code", code);
         p.put("name", in.name().trim());
         p.put("method", method);
@@ -135,27 +213,99 @@ public class LoanService {
         p.put("max_term", maxTerm);
         p.put("grace_months", grace);
         p.put("fee_percent", fee.toPlainString());
-        return approvals.create(PRODUCT_KIND, "Loan product " + code + " " + in.name().trim() + ", " + rate.toPlainString() + "% "
-                + method.toLowerCase(Locale.ROOT), p, maker);
+        p.put("status", status);
+        p.put("gls", gls);
+        p.put("classes", classes);
+        long own = gls.values().stream().filter(java.util.Objects::nonNull).count();
+        String summary = (changing ? "Change loan product " : "Loan product ") + code + " " + in.name().trim() + ", " + rate.toPlainString() + "% "
+                + method.toLowerCase(Locale.ROOT) + (own > 0 ? ", " + own + " own GLs" : "") + (classes.isEmpty() ? "" : ", own classes")
+                + ("RETIRED".equals(status) ? ", retired" : "");
+        return approvals.create(PRODUCT_KIND, summary, p, maker);
     }
 
     @Transactional
     public String approveProduct(JsonNode p) {
         String code = p.get("code").asText();
-        if (exists("SELECT count(*) FROM loan_products WHERE code = :c", code)) {
+        boolean changing = p.has("changing") && p.get("changing").asBoolean();
+        List<Map<String, Object>> existing = jdbc.queryForList("SELECT id FROM loan_products WHERE code = :c", Map.of("c", code));
+        if (!changing && !existing.isEmpty()) {
             throw ApiException.conflict("duplicate_code");
         }
-        UUID id = UUID.randomUUID();
-        jdbc.update("""
-                INSERT INTO loan_products (id, code, name, method, interest_rate, min_amount, max_amount, min_term, max_term, grace_months, fee_percent)
-                VALUES (:id, :code, :name, :method, :rate, :min, :max, :minTerm, :maxTerm, :grace, :fee)
-                """, new MapSqlParameterSource().addValue("id", id).addValue("code", code).addValue("name", p.get("name").asText())
+        UUID id = changing ? (UUID) existing.get(0).get("id") : UUID.randomUUID();
+        MapSqlParameterSource q = new MapSqlParameterSource().addValue("id", id).addValue("code", code).addValue("name", p.get("name").asText())
                 .addValue("method", p.get("method").asText()).addValue("rate", new BigDecimal(p.get("interest_rate").asText()))
                 .addValue("min", new BigDecimal(p.get("min_amount").asText())).addValue("max", new BigDecimal(p.get("max_amount").asText()))
                 .addValue("minTerm", p.get("min_term").asInt()).addValue("maxTerm", p.get("max_term").asInt())
-                .addValue("grace", p.get("grace_months").asInt()).addValue("fee", new BigDecimal(p.get("fee_percent").asText())));
-        audit.record("loan_product.created", "loan_product", id, Map.of("code", code));
+                .addValue("grace", p.get("grace_months").asInt()).addValue("fee", new BigDecimal(p.get("fee_percent").asText()))
+                .addValue("status", p.has("status") ? p.get("status").asText() : "ACTIVE");
+        StringBuilder glSet = new StringBuilder();
+        StringBuilder glCols = new StringBuilder();
+        StringBuilder glVals = new StringBuilder();
+        for (GlRole g : GL_ROLES) {
+            JsonNode given = p.has("gls") ? p.get("gls").get(g.key()) : null;
+            UUID glId = given == null || given.isNull() ? null
+                    : jdbc.queryForObject("SELECT id FROM gl_accounts WHERE code = :c", Map.of("c", given.asText()), UUID.class);
+            q.addValue(g.column(), glId);
+            glSet.append(", ").append(g.column()).append(" = :").append(g.column());
+            glCols.append(", ").append(g.column());
+            glVals.append(", :").append(g.column());
+        }
+        if (changing) {
+            jdbc.update("""
+                    UPDATE loan_products SET name = :name, method = :method, interest_rate = :rate, min_amount = :min, max_amount = :max,
+                        min_term = :minTerm, max_term = :maxTerm, grace_months = :grace, fee_percent = :fee, status = :status""" + glSet + " WHERE id = :id", q);
+        } else {
+            jdbc.update("""
+                    INSERT INTO loan_products (id, code, name, method, interest_rate, min_amount, max_amount, min_term, max_term, grace_months,
+                        fee_percent, status""" + glCols + ") VALUES (:id, :code, :name, :method, :rate, :min, :max, :minTerm, :maxTerm, :grace, :fee, :status"
+                    + glVals + ")", q);
+        }
+        jdbc.update("DELETE FROM loan_product_classes WHERE product_id = :p", Map.of("p", id));
+        if (p.has("classes")) {
+            for (JsonNode c : p.get("classes")) {
+                jdbc.update("INSERT INTO loan_product_classes (product_id, code, min_days_past_due, provision_percent) VALUES (:p, :c, :d, :r)",
+                        new MapSqlParameterSource().addValue("p", id).addValue("c", c.get("code").asText()).addValue("d", c.get("min_days_past_due").asInt())
+                                .addValue("r", new BigDecimal(c.get("provision_percent").asText())));
+            }
+        }
+        audit.record(changing ? "loan_product.changed" : "loan_product.created", "loan_product", id, Map.of("code", code));
         return code;
+    }
+
+    /** The full set of classes, in order: Normal from 0 days, each later class starting later, rates 0 to 100%. */
+    private List<Map<String, Object>> checkClasses(List<ClassIn> in) {
+        List<Map<String, Object>> current = jdbc.queryForList("SELECT code FROM loan_classes ORDER BY min_days_past_due", Map.of());
+        if (in.size() != current.size()) {
+            throw ApiException.invalid("every_class_required", "classes");
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        int previous = -1;
+        for (int i = 0; i < in.size(); i++) {
+            ClassIn c = in.get(i);
+            if (c == null || !current.get(i).get("code").equals(c.code())) {
+                throw ApiException.invalid("every_class_required", "classes");
+            }
+            int min = c.minDaysPastDue() == null ? -1 : c.minDaysPastDue();
+            if (i == 0 ? min != 0 : min <= previous) {
+                throw ApiException.invalid("days_must_increase", "min_days_past_due");
+            }
+            BigDecimal pct = c.provisionPercent();
+            if (pct == null || pct.signum() < 0 || pct.compareTo(HUNDRED) > 0) {
+                throw ApiException.invalid("invalid", "provision_percent");
+            }
+            previous = min;
+            rows.add(Map.of("code", c.code(), "min_days_past_due", min, "provision_percent", pct.toPlainString()));
+        }
+        return rows;
+    }
+
+    /** A loan's classes: its product's own set if it has one, otherwise the bank's (names and non-performing from the bank's). */
+    private List<Map<String, Object>> classesFor(Object product) {
+        List<Map<String, Object>> own = jdbc.queryForList("""
+                SELECT k.code, k.name, k.non_performing, c.min_days_past_due, c.provision_percent
+                FROM loan_product_classes c JOIN loan_classes k ON k.code = c.code WHERE c.product_id = :p ORDER BY c.min_days_past_due
+                """, Map.of("p", product));
+        return own.isEmpty() ? classes() : own;
     }
 
     // ---- classes (days past due -> provision) --------------------------------------------------------------------
@@ -319,10 +469,10 @@ public class LoanService {
         List<Leg> legs = new ArrayList<>();
         legs.add(Leg.credit(account, principal, "Loan " + number + " disbursed"));
         List<GlLeg> gls = new ArrayList<>();
-        gls.add(new GlLeg(gl(LOANS), principal, null, "Loan " + number + " disbursed"));
+        gls.add(new GlLeg(gl(l.get("product_id"), LOANS), principal, null, "Loan " + number + " disbursed"));
         if (fee.signum() > 0) {
             legs.add(Leg.debit(account, fee, "Loan " + number + " arrangement fee"));
-            gls.add(new GlLeg(gl(DEFERRED_FEES), null, fee, "Loan " + number + " arrangement fee"));
+            gls.add(new GlLeg(gl(l.get("product_id"), DEFERRED_FEES), null, fee, "Loan " + number + " arrangement fee"));
         }
         LedgerService.Entry e = ledger.book(new Booking("Loan " + number + " disbursed", "LND", "LOAN", null, (UUID) l.get("branch_id"),
                 (UUID) l.get("created_by"), checker.id(), null, legs, gls, true, null));
@@ -459,26 +609,26 @@ public class LoanService {
         String narrative = "Loan " + number + " repayment";
         List<GlLeg> gls = new ArrayList<>();
         if (toPrincipal.signum() > 0) {
-            gls.add(new GlLeg(gl(LOANS), null, toPrincipal, narrative + " (principal)"));
+            gls.add(new GlLeg(gl(l.get("product_id"), LOANS), null, toPrincipal, narrative + " (principal)"));
         }
         if (toInterest.signum() > 0) {
-            gls.add(new GlLeg(gl(INTEREST_RECEIVABLE), null, toInterest, narrative + " (interest)"));
+            gls.add(new GlLeg(gl(l.get("product_id"), INTEREST_RECEIVABLE), null, toInterest, narrative + " (interest)"));
         }
         if (recognise.signum() > 0) {
-            gls.add(new GlLeg(gl(INTEREST_RECEIVABLE), recognise, null, "Loan " + number + " interest due"));
-            gls.add(new GlLeg(gl(INTEREST_INCOME), null, recognise, "Loan " + number + " interest due"));
+            gls.add(new GlLeg(gl(l.get("product_id"), INTEREST_RECEIVABLE), recognise, null, "Loan " + number + " interest due"));
+            gls.add(new GlLeg(gl(l.get("product_id"), INTEREST_INCOME), null, recognise, "Loan " + number + " interest due"));
         }
         if (recogniseSuspended.signum() > 0) {
-            gls.add(new GlLeg(gl(INTEREST_RECEIVABLE), recogniseSuspended, null, "Loan " + number + " interest due (in suspense)"));
-            gls.add(new GlLeg(gl(SUSPENSE), null, recogniseSuspended, "Loan " + number + " interest due (in suspense)"));
+            gls.add(new GlLeg(gl(l.get("product_id"), INTEREST_RECEIVABLE), recogniseSuspended, null, "Loan " + number + " interest due (in suspense)"));
+            gls.add(new GlLeg(gl(l.get("product_id"), SUSPENSE), null, recogniseSuspended, "Loan " + number + " interest due (in suspense)"));
         }
         if (release.signum() > 0) {
-            gls.add(new GlLeg(gl(SUSPENSE), release, null, "Loan " + number + " suspended interest paid"));
-            gls.add(new GlLeg(gl(INTEREST_INCOME), null, release, "Loan " + number + " suspended interest paid"));
+            gls.add(new GlLeg(gl(l.get("product_id"), SUSPENSE), release, null, "Loan " + number + " suspended interest paid"));
+            gls.add(new GlLeg(gl(l.get("product_id"), INTEREST_INCOME), null, release, "Loan " + number + " suspended interest paid"));
         }
         if (closes && deferred.signum() > 0) {
-            gls.add(new GlLeg(gl(DEFERRED_FEES), deferred, null, "Loan " + number + " fee earned on settlement"));
-            gls.add(new GlLeg(gl(FEES), null, deferred, "Loan " + number + " fee earned on settlement"));
+            gls.add(new GlLeg(gl(l.get("product_id"), DEFERRED_FEES), deferred, null, "Loan " + number + " fee earned on settlement"));
+            gls.add(new GlLeg(gl(l.get("product_id"), FEES), null, deferred, "Loan " + number + " fee earned on settlement"));
         }
         LedgerService.Entry e = ledger.book(new Booking(narrative, "LNR", "LOAN", null, (UUID) l.get("branch_id"), maker, null, null,
                 List.of(Leg.debit((UUID) l.get("account_id"), amount, narrative)), gls, customer, closing));
@@ -529,7 +679,7 @@ public class LoanService {
         BigDecimal p = (BigDecimal) l.get("provision");
         String n = "Loan " + l.get("number") + " provision released";
         LedgerService.Entry e = ledger.book(new Booking(n, "LNR", "LOAN", null, (UUID) l.get("branch_id"), AccountLedger.SYSTEM, null, null,
-                List.of(), List.of(new GlLeg(gl(PROVISIONS), p, null, n), new GlLeg(gl(PROVISION_EXPENSE), null, p, n)), false, closing));
+                List.of(), List.of(new GlLeg(gl(l.get("product_id"), PROVISIONS), p, null, n), new GlLeg(gl(l.get("product_id"), PROVISION_EXPENSE), null, p, n)), false, closing));
         jdbc.update("UPDATE loans SET provision = 0 WHERE id = :id", Map.of("id", l.get("id")));
         event((UUID) l.get("id"), e.id(), "PROVISION", p.negate(), "Released");
     }
@@ -539,7 +689,7 @@ public class LoanService {
     /** Interest of instalments falling due on {@code day}, and the matching share of the deferred fee, are earned. */
     int recogniseDue(LocalDate day, LocalDate closing) {
         List<Map<String, Object>> due = jdbc.queryForList("""
-                SELECT s.loan_id, s.n, s.interest, s.interest_recognised, l.number, l.branch_id, k.non_performing,
+                SELECT s.loan_id, s.n, s.interest, s.interest_recognised, l.number, l.branch_id, l.product_id, k.non_performing,
                        (SELECT count(*) FROM loan_schedule x WHERE x.loan_id = s.loan_id AND x.n >= s.n) AS remaining
                 FROM loan_schedule s JOIN loans l ON l.id = s.loan_id JOIN loan_classes k ON k.code = l.class
                 WHERE l.status = 'ACTIVE' AND s.due_date <= :d AND NOT (s.interest_recognised AND s.fee_earned) ORDER BY l.number, s.n
@@ -554,12 +704,12 @@ public class LoanService {
             List<GlLeg> gls = new ArrayList<>();
             boolean suspend = Boolean.TRUE.equals(r.get("non_performing"));
             if (interest.signum() > 0) {
-                gls.add(new GlLeg(gl(INTEREST_RECEIVABLE), interest, null, n));
-                gls.add(new GlLeg(gl(suspend ? SUSPENSE : INTEREST_INCOME), null, interest, n + (suspend ? " (in suspense)" : "")));
+                gls.add(new GlLeg(gl(r.get("product_id"), INTEREST_RECEIVABLE), interest, null, n));
+                gls.add(new GlLeg(gl(r.get("product_id"), suspend ? SUSPENSE : INTEREST_INCOME), null, interest, n + (suspend ? " (in suspense)" : "")));
             }
             if (fee.signum() > 0) {
-                gls.add(new GlLeg(gl(DEFERRED_FEES), fee, null, n + " (fee earned)"));
-                gls.add(new GlLeg(gl(FEES), null, fee, n + " (fee earned)"));
+                gls.add(new GlLeg(gl(r.get("product_id"), DEFERRED_FEES), fee, null, n + " (fee earned)"));
+                gls.add(new GlLeg(gl(r.get("product_id"), FEES), null, fee, n + " (fee earned)"));
             }
             jdbc.update("UPDATE loan_schedule SET interest_recognised = true, fee_earned = true, suspended = suspended + :s WHERE loan_id = :l AND n = :n",
                     Map.of("l", loan, "n", r.get("n"), "s", suspend ? interest : BigDecimal.ZERO));
@@ -604,7 +754,6 @@ public class LoanService {
 
     /** Days past due from the oldest unpaid instalment, the class they give, and the provision the class needs. */
     int classify(LocalDate asOf, LocalDate closing) {
-        List<Map<String, Object>> classes = classes();
         List<Map<String, Object>> loans = jdbc.queryForList("""
                 SELECT l.*, (SELECT min(s.due_date) FROM loan_schedule s WHERE s.loan_id = l.id AND s.due_date <= :d
                              AND s.paid_principal + s.paid_interest < s.principal + s.interest) AS oldest
@@ -614,6 +763,7 @@ public class LoanService {
         for (Map<String, Object> l : loans) {
             LocalDate oldest = l.get("oldest") == null ? null : ((java.sql.Date) l.get("oldest")).toLocalDate();
             int dpd = oldest == null ? 0 : (int) ChronoUnit.DAYS.between(oldest, asOf);
+            List<Map<String, Object>> classes = classesFor(l.get("product_id"));
             Map<String, Object> cls = classes.get(0);
             for (Map<String, Object> c : classes) {
                 if (dpd >= (Integer) c.get("min_days_past_due")) {
@@ -628,8 +778,8 @@ public class LoanService {
                 String n = "Loan " + l.get("number") + " provision (" + cls.get("name") + ", " + dpd + " days past due)";
                 BigDecimal abs = delta.abs();
                 List<GlLeg> gls = delta.signum() > 0
-                        ? List.of(new GlLeg(gl(PROVISION_EXPENSE), abs, null, n), new GlLeg(gl(PROVISIONS), null, abs, n))
-                        : List.of(new GlLeg(gl(PROVISIONS), abs, null, n), new GlLeg(gl(PROVISION_EXPENSE), null, abs, n));
+                        ? List.of(new GlLeg(gl(l.get("product_id"), PROVISION_EXPENSE), abs, null, n), new GlLeg(gl(l.get("product_id"), PROVISIONS), null, abs, n))
+                        : List.of(new GlLeg(gl(l.get("product_id"), PROVISIONS), abs, null, n), new GlLeg(gl(l.get("product_id"), PROVISION_EXPENSE), null, abs, n));
                 LedgerService.Entry e = ledger.book(new Booking(n, "LNR", "LOAN", null, (UUID) l.get("branch_id"), AccountLedger.SYSTEM,
                         null, null, List.of(), gls, false, closing));
                 event(id, e.id(), "PROVISION", delta, cls.get("name") + ", " + dpd + " days past due");
@@ -677,7 +827,7 @@ public class LoanService {
         }
         String n = "Loan " + l.get("number") + " non-performing: unpaid interest to suspense";
         LedgerService.Entry e = ledger.book(new Booking(n, "LNR", "LOAN", null, (UUID) l.get("branch_id"), AccountLedger.SYSTEM, null, null,
-                List.of(), List.of(new GlLeg(gl(INTEREST_INCOME), amount, null, n), new GlLeg(gl(SUSPENSE), null, amount, n)), false, closing));
+                List.of(), List.of(new GlLeg(gl(l.get("product_id"), INTEREST_INCOME), amount, null, n), new GlLeg(gl(l.get("product_id"), SUSPENSE), null, amount, n)), false, closing));
         jdbc.update("UPDATE loan_schedule SET suspended = interest - paid_interest WHERE loan_id = :id AND interest_recognised", Map.of("id", id));
         event(id, e.id(), "SUSPENDED", amount, "Unpaid interest out of income");
     }
@@ -719,28 +869,28 @@ public class LoanService {
         String n = "Loan " + l.get("number") + " written off";
         List<GlLeg> gls = new ArrayList<>();
         if (principal.signum() > 0) {
-            gls.add(new GlLeg(gl(LOANS), null, principal, n));
+            gls.add(new GlLeg(gl(l.get("product_id"), LOANS), null, principal, n));
         }
         if (interest.signum() > 0) {
-            gls.add(new GlLeg(gl(INTEREST_RECEIVABLE), null, interest, n));
+            gls.add(new GlLeg(gl(l.get("product_id"), INTEREST_RECEIVABLE), null, interest, n));
         }
         if (suspendedTotal.signum() > 0) {
-            gls.add(new GlLeg(gl(SUSPENSE), suspendedTotal, null, n + " (interest in suspense)"));
+            gls.add(new GlLeg(gl(l.get("product_id"), SUSPENSE), suspendedTotal, null, n + " (interest in suspense)"));
         }
         if (provision.signum() > 0) {
-            gls.add(new GlLeg(gl(PROVISIONS), provision, null, n));
+            gls.add(new GlLeg(gl(l.get("product_id"), PROVISIONS), provision, null, n));
         }
         if (expense.signum() > 0) {
-            gls.add(new GlLeg(gl(PROVISION_EXPENSE), expense, null, n));
+            gls.add(new GlLeg(gl(l.get("product_id"), PROVISION_EXPENSE), expense, null, n));
         }
         BigDecimal leftover = ((BigDecimal) l.get("provision")).subtract(provision);
         if (leftover.signum() > 0) {
-            gls.add(new GlLeg(gl(PROVISIONS), leftover, null, n + " (provision released)"));
-            gls.add(new GlLeg(gl(PROVISION_EXPENSE), null, leftover, n + " (provision released)"));
+            gls.add(new GlLeg(gl(l.get("product_id"), PROVISIONS), leftover, null, n + " (provision released)"));
+            gls.add(new GlLeg(gl(l.get("product_id"), PROVISION_EXPENSE), null, leftover, n + " (provision released)"));
         }
         if (deferred.signum() > 0) {
-            gls.add(new GlLeg(gl(DEFERRED_FEES), deferred, null, n + " (fee)"));
-            gls.add(new GlLeg(gl(FEES), null, deferred, n + " (fee)"));
+            gls.add(new GlLeg(gl(l.get("product_id"), DEFERRED_FEES), deferred, null, n + " (fee)"));
+            gls.add(new GlLeg(gl(l.get("product_id"), FEES), null, deferred, n + " (fee)"));
         }
         if (gls.isEmpty()) {
             throw ApiException.conflict("nothing_to_write_off");
@@ -854,6 +1004,13 @@ public class LoanService {
 
     private UUID gl(String code) {
         return jdbc.queryForObject("SELECT id FROM gl_accounts WHERE code = :c", Map.of("c", code), UUID.class);
+    }
+
+    /** The product's own GL for this role (named by the bank's default code), or the bank's. */
+    private UUID gl(Object product, String code) {
+        GlRole role = GL_ROLES.stream().filter(g -> g.defaultCode().equals(code)).findFirst().orElseThrow();
+        UUID own = jdbc.queryForObject("SELECT " + role.column() + " FROM loan_products WHERE id = :p", Map.of("p", product), UUID.class);
+        return own != null ? own : gl(code);
     }
 
     private boolean exists(String sql, String value) {

@@ -158,21 +158,37 @@ public class ReportController {
                                    ELSE coalesce((SELECT sum(balance) FROM tills WHERE status <> 'CLOSED'), 0) END AS sub_ledger
                 FROM gl_accounts g WHERE g.code IN ('1010', '1020') ORDER BY g.code
                 """, Map.of()));
-        rows.addAll(jdbc.queryForList("""
-                SELECT g.code, g.name, CASE g.code WHEN '1400' THEN 'Loans outstanding' WHEN '1410' THEN 'Interest due on loans'
-                                                   WHEN '1490' THEN 'Provisions on loans' WHEN '2460' THEN 'Interest in suspense'
-                                                   ELSE 'Loan fees not yet earned' END AS what,
-                       coalesce((SELECT sum(CASE WHEN g.type = 'ASSET' AND g.code <> '1490' THEN l.debit - l.credit ELSE l.credit - l.debit END)
-                                 FROM journal_lines l WHERE l.gl_account_id = g.id), 0) AS gl,
-                       CASE g.code
-                           WHEN '1400' THEN coalesce((SELECT sum(outstanding) FROM loans), 0)
-                           WHEN '1410' THEN coalesce((SELECT sum(s.interest - s.paid_interest) FROM loan_schedule s JOIN loans x ON x.id = s.loan_id
-                                                      WHERE s.interest_recognised AND x.status = 'ACTIVE'), 0)
-                           WHEN '1490' THEN coalesce((SELECT sum(provision) FROM loans), 0)
-                           WHEN '2460' THEN coalesce((SELECT sum(s.suspended) FROM loan_schedule s), 0)
-                           ELSE coalesce((SELECT sum(deferred_fee) FROM loans), 0) END AS sub_ledger
-                FROM gl_accounts g WHERE g.code IN ('1400', '1410', '1490', '2450', '2460') ORDER BY g.code
-                """, Map.of()));
+        // Lending: each GL a loan product books to (its own, or the bank's) against the loans of the products using it.
+        String[][] lending = {
+                {"loans_gl_id", "1400", "Loans outstanding", "l.outstanding"},
+                {"interest_receivable_gl_id", "1410", "Interest due on loans",
+                        "CASE WHEN l.status = 'ACTIVE' THEN (SELECT coalesce(sum(s.interest - s.paid_interest), 0) FROM loan_schedule s WHERE s.loan_id = l.id AND s.interest_recognised) ELSE 0 END"},
+                {"provision_gl_id", "1490", "Provisions on loans", "l.provision"},
+                {"deferred_fee_gl_id", "2450", "Loan fees not yet earned", "l.deferred_fee"},
+                {"suspense_gl_id", "2460", "Interest in suspense", "(SELECT coalesce(sum(s.suspended), 0) FROM loan_schedule s WHERE s.loan_id = l.id)"}};
+        for (String[] role : lending) {
+            Map<java.util.UUID, java.math.BigDecimal> sub = new java.util.LinkedHashMap<>();
+            sub.put(jdbc.queryForObject("SELECT id FROM gl_accounts WHERE code = :c", Map.of("c", role[1]), java.util.UUID.class), java.math.BigDecimal.ZERO);
+            jdbc.query("""
+                    SELECT gl, coalesce(sum(v), 0) AS amount FROM (
+                        SELECT coalesce(p.%1$s, (SELECT id FROM gl_accounts WHERE code = '%2$s')) AS gl, %3$s AS v
+                        FROM loans l JOIN loan_products p ON p.id = l.product_id) x GROUP BY gl
+                    """.formatted(role[0], role[1], role[3]), Map.of(), rs -> {
+                        sub.merge(rs.getObject("gl", java.util.UUID.class), rs.getBigDecimal("amount"), java.math.BigDecimal::add);
+                    });
+            for (Map.Entry<java.util.UUID, java.math.BigDecimal> e : sub.entrySet()) {
+                Map<String, Object> g = jdbc.queryForMap("""
+                        SELECT g.code, g.name, coalesce((SELECT sum(CASE WHEN g.type = 'ASSET' AND g.code <> :prov THEN l.debit - l.credit ELSE l.credit - l.debit END)
+                                 FROM journal_lines l WHERE l.gl_account_id = g.id), 0) AS gl
+                        FROM gl_accounts g WHERE g.id = :id
+                        """, Map.of("id", e.getKey(), "prov", role[0].equals("provision_gl_id")
+                        ? jdbc.queryForObject("SELECT code FROM gl_accounts WHERE id = :id", Map.of("id", e.getKey()), String.class) : "-"));
+                Map<String, Object> row = new java.util.LinkedHashMap<>(g);
+                row.put("what", role[2]);
+                row.put("sub_ledger", e.getValue());
+                rows.add(row);
+            }
+        }
         rows.addAll(jdbc.queryForList("""
                 SELECT g.code, g.name, CASE WHEN g.code LIKE '1010-%' THEN 'Vault cash (' ELSE 'Till cash (' END || g.currency || ')' AS what,
                        coalesce((SELECT sum(l.debit - l.credit) FROM journal_lines l WHERE l.gl_account_id = g.id), 0) AS gl,
