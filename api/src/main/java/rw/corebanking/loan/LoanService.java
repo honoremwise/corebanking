@@ -1,0 +1,779 @@
+package rw.corebanking.loan;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import rw.corebanking.account.AccountLedger;
+import rw.corebanking.account.AccountLedger.Booking;
+import rw.corebanking.account.AccountLedger.GlLeg;
+import rw.corebanking.account.AccountLedger.Leg;
+import rw.corebanking.approval.ApprovalService;
+import rw.corebanking.audit.AuditService;
+import rw.corebanking.calendar.BusinessDateService;
+import rw.corebanking.common.ApiException;
+import rw.corebanking.common.Money;
+import rw.corebanking.ledger.LedgerService;
+import rw.corebanking.security.StaffPrincipal;
+
+/**
+ * Lending. A credit officer applies for a loan on a customer's account; a credit manager approves it, which disburses
+ * the principal into the account, takes the arrangement fee (deferred, then earned over the term) and fixes the
+ * repayment schedule. Repayments pay due interest, then due principal, oldest first; anything more prepays principal
+ * from the last instalment back (cancelling those instalments' interest). Interest is earned on each due date. At close
+ * of business, what is due is collected from the account as far as its available balance allows, days past due set the
+ * loan's class, and the provision follows the class. A loan can be written off (credit manager asks, finance approves).
+ *
+ * <p>GLs: 1400 loans, 1410 interest receivable, 1490 provisions, 2450 deferred fees, 4010 interest income, 4100 fees,
+ * 5300 provision expense.
+ */
+@Service
+public class LoanService {
+
+    public static final String PRODUCT_KIND = "LOAN_PRODUCT";
+    public static final String APPROVAL_KIND = "LOAN_APPROVAL";
+    public static final String WRITE_OFF_KIND = "LOAN_WRITE_OFF";
+    public static final String CLASSES_KIND = "LOAN_CLASSES";
+
+    static final String LOANS = "1400";
+    static final String INTEREST_RECEIVABLE = "1410";
+    static final String PROVISIONS = "1490";
+    static final String DEFERRED_FEES = "2450";
+    static final String INTEREST_INCOME = "4010";
+    static final String FEES = "4100";
+    static final String PROVISION_EXPENSE = "5300";
+
+    private static final BigDecimal HUNDRED = new BigDecimal("100");
+
+    private final NamedParameterJdbcTemplate jdbc;
+    private final AccountLedger ledger;
+    private final ApprovalService approvals;
+    private final BusinessDateService days;
+    private final AuditService audit;
+
+    public LoanService(NamedParameterJdbcTemplate jdbc, AccountLedger ledger, ApprovalService approvals, BusinessDateService days,
+                       AuditService audit) {
+        this.jdbc = jdbc;
+        this.ledger = ledger;
+        this.approvals = approvals;
+        this.days = days;
+        this.audit = audit;
+    }
+
+    // ---- products ------------------------------------------------------------------------------------------------
+
+    public record ProductIn(String code, String name, String method, BigDecimal interestRate, BigDecimal minAmount,
+                            BigDecimal maxAmount, Integer minTerm, Integer maxTerm, Integer graceMonths, BigDecimal feePercent) {}
+
+    public List<Map<String, Object>> products() {
+        return jdbc.queryForList("SELECT * FROM loan_products ORDER BY code", Map.of());
+    }
+
+    @Transactional
+    public UUID requestProduct(ProductIn in, StaffPrincipal maker) {
+        String code = in.code() == null ? "" : in.code().trim().toUpperCase(Locale.ROOT);
+        if (!code.matches("[A-Z0-9-]{2,20}")) {
+            throw ApiException.invalid("invalid", "code");
+        }
+        if (exists("SELECT count(*) FROM loan_products WHERE code = :c", code)) {
+            throw ApiException.invalid("duplicate", "code");
+        }
+        if (in.name() == null || in.name().isBlank() || in.name().length() > 120) {
+            throw ApiException.invalid("required", "name");
+        }
+        String method = in.method() == null ? "" : in.method().trim().toUpperCase(Locale.ROOT);
+        if (!List.of("ANNUITY", "DECLINING", "FLAT").contains(method)) {
+            throw ApiException.invalid("invalid", "method");
+        }
+        BigDecimal rate = in.interestRate();
+        if (rate == null || rate.signum() < 0 || rate.compareTo(HUNDRED) > 0) {
+            throw ApiException.invalid("invalid", "interest_rate");
+        }
+        BigDecimal min = Money.positive(in.minAmount(), "min_amount");
+        BigDecimal max = Money.positive(in.maxAmount(), "max_amount");
+        if (max.compareTo(min) < 0) {
+            throw ApiException.invalid("below_minimum", "max_amount");
+        }
+        int minTerm = in.minTerm() == null ? 0 : in.minTerm();
+        int maxTerm = in.maxTerm() == null ? 0 : in.maxTerm();
+        if (minTerm < 1) {
+            throw ApiException.invalid("invalid", "min_term");
+        }
+        if (maxTerm < minTerm || maxTerm > 360) {
+            throw ApiException.invalid("invalid", "max_term");
+        }
+        int grace = in.graceMonths() == null ? 0 : in.graceMonths();
+        if (grace < 0 || grace >= minTerm) {
+            throw ApiException.invalid("invalid", "grace_months");
+        }
+        BigDecimal fee = in.feePercent() == null ? BigDecimal.ZERO : in.feePercent();
+        if (fee.signum() < 0 || fee.compareTo(new BigDecimal("20")) > 0) {
+            throw ApiException.invalid("invalid", "fee_percent");
+        }
+        Map<String, Object> p = new LinkedHashMap<>();
+        p.put("code", code);
+        p.put("name", in.name().trim());
+        p.put("method", method);
+        p.put("interest_rate", rate.toPlainString());
+        p.put("min_amount", min.toPlainString());
+        p.put("max_amount", max.toPlainString());
+        p.put("min_term", minTerm);
+        p.put("max_term", maxTerm);
+        p.put("grace_months", grace);
+        p.put("fee_percent", fee.toPlainString());
+        return approvals.create(PRODUCT_KIND, "Loan product " + code + " " + in.name().trim() + ", " + rate.toPlainString() + "% "
+                + method.toLowerCase(Locale.ROOT), p, maker);
+    }
+
+    @Transactional
+    public String approveProduct(JsonNode p) {
+        String code = p.get("code").asText();
+        if (exists("SELECT count(*) FROM loan_products WHERE code = :c", code)) {
+            throw ApiException.conflict("duplicate_code");
+        }
+        UUID id = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO loan_products (id, code, name, method, interest_rate, min_amount, max_amount, min_term, max_term, grace_months, fee_percent)
+                VALUES (:id, :code, :name, :method, :rate, :min, :max, :minTerm, :maxTerm, :grace, :fee)
+                """, new MapSqlParameterSource().addValue("id", id).addValue("code", code).addValue("name", p.get("name").asText())
+                .addValue("method", p.get("method").asText()).addValue("rate", new BigDecimal(p.get("interest_rate").asText()))
+                .addValue("min", new BigDecimal(p.get("min_amount").asText())).addValue("max", new BigDecimal(p.get("max_amount").asText()))
+                .addValue("minTerm", p.get("min_term").asInt()).addValue("maxTerm", p.get("max_term").asInt())
+                .addValue("grace", p.get("grace_months").asInt()).addValue("fee", new BigDecimal(p.get("fee_percent").asText())));
+        audit.record("loan_product.created", "loan_product", id, Map.of("code", code));
+        return code;
+    }
+
+    // ---- classes (days past due -> provision) --------------------------------------------------------------------
+
+    public record ClassIn(String code, Integer minDaysPastDue, BigDecimal provisionPercent) {}
+
+    public List<Map<String, Object>> classes() {
+        return jdbc.queryForList("SELECT * FROM loan_classes ORDER BY min_days_past_due", Map.of());
+    }
+
+    @Transactional
+    public UUID requestClasses(List<ClassIn> in, StaffPrincipal maker) {
+        List<Map<String, Object>> current = classes();
+        if (in == null || in.size() != current.size()) {
+            throw ApiException.invalid("every_class_required", "classes");
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        int previous = -1;
+        StringBuilder summary = new StringBuilder("Loan classes:");
+        for (int i = 0; i < in.size(); i++) {
+            ClassIn c = in.get(i);
+            String expected = (String) current.get(i).get("code");
+            if (c == null || !expected.equals(c.code())) {
+                throw ApiException.invalid("every_class_required", "classes");
+            }
+            int min = c.minDaysPastDue() == null ? -1 : c.minDaysPastDue();
+            if (i == 0 ? min != 0 : min <= previous) {
+                throw ApiException.invalid("days_must_increase", "min_days_past_due");
+            }
+            BigDecimal pct = c.provisionPercent();
+            if (pct == null || pct.signum() < 0 || pct.compareTo(HUNDRED) > 0) {
+                throw ApiException.invalid("invalid", "provision_percent");
+            }
+            previous = min;
+            rows.add(Map.of("code", c.code(), "min_days_past_due", min, "provision_percent", pct.toPlainString()));
+            summary.append(' ').append(c.code()).append(" from ").append(min).append("d ").append(pct.toPlainString()).append('%');
+        }
+        return approvals.create(CLASSES_KIND, summary.toString(), Map.of("classes", rows), maker);
+    }
+
+    @Transactional
+    public String approveClasses(JsonNode p) {
+        for (JsonNode c : p.get("classes")) {
+            jdbc.update("UPDATE loan_classes SET min_days_past_due = :d, provision_percent = :p WHERE code = :c",
+                    new MapSqlParameterSource().addValue("d", c.get("min_days_past_due").asInt())
+                            .addValue("p", new BigDecimal(c.get("provision_percent").asText())).addValue("c", c.get("code").asText()));
+        }
+        audit.record("loan_classes.changed", "loan_classes", "all", Map.of());
+        return "classes";
+    }
+
+    // ---- applying and approving ----------------------------------------------------------------------------------
+
+    public record ApplyIn(UUID customerId, String productCode, UUID accountId, BigDecimal amount, Integer termMonths, String purpose) {}
+
+    public record PreviewIn(String productCode, BigDecimal amount, Integer termMonths) {}
+
+    public Map<String, Object> preview(PreviewIn in) {
+        Map<String, Object> p = product(in.productCode());
+        BigDecimal amount = Money.positive(in.amount(), "amount");
+        int term = in.termMonths() == null ? 0 : in.termMonths();
+        checkLimits(p, amount, term);
+        List<Schedule.Instalment> s = Schedule.build((String) p.get("method"), amount, (BigDecimal) p.get("interest_rate"), term,
+                (Integer) p.get("grace_months"), days.current().date());
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("fee", fee(p, amount));
+        out.put("total_interest", s.stream().map(Schedule.Instalment::interest).reduce(BigDecimal.ZERO, BigDecimal::add));
+        out.put("schedule", s.stream().map(i -> Map.of("n", i.n(), "due_date", i.due(), "principal", i.principal(),
+                "interest", i.interest(), "total", i.total())).toList());
+        return out;
+    }
+
+    @Transactional
+    public Map<String, Object> apply(ApplyIn in, StaffPrincipal maker) {
+        if (in.customerId() == null) {
+            throw ApiException.invalid("required", "customer_id");
+        }
+        List<Map<String, Object>> cs = jdbc.queryForList("SELECT * FROM customers WHERE id = :id", Map.of("id", in.customerId()));
+        if (cs.isEmpty()) {
+            throw ApiException.invalid("unknown_customer", "customer_id");
+        }
+        Map<String, Object> c = cs.get(0);
+        if (!"ACTIVE".equals(c.get("status"))) {
+            throw ApiException.conflict("customer_not_active");
+        }
+        Map<String, Object> p = product(in.productCode());
+        BigDecimal amount = Money.positive(in.amount(), "amount");
+        int term = in.termMonths() == null ? 0 : in.termMonths();
+        checkLimits(p, amount, term);
+        if (in.accountId() == null) {
+            throw ApiException.invalid("required", "account_id");
+        }
+        List<Map<String, Object>> as = jdbc.queryForList("""
+                SELECT a.id, a.number, a.customer_id, a.status, p.line FROM accounts a JOIN products p ON p.id = a.product_id WHERE a.id = :id
+                """, Map.of("id", in.accountId()));
+        if (as.isEmpty() || !in.customerId().equals(as.get(0).get("customer_id")) || "FIXED_DEPOSIT".equals(as.get(0).get("line"))) {
+            throw ApiException.invalid("not_customers_account", "account_id");
+        }
+        if (!"ACTIVE".equals(as.get(0).get("status"))) {
+            throw ApiException.invalid("account_not_active", "account_id");
+        }
+        String purpose = in.purpose() == null ? "" : in.purpose().trim();
+        if (purpose.isEmpty() || purpose.length() > 200) {
+            throw ApiException.invalid("required", "purpose");
+        }
+        UUID id = UUID.randomUUID();
+        String number = "LN" + jdbc.queryForObject("SELECT nextval('loan_number_seq')", Map.of(), Long.class);
+        BigDecimal fee = fee(p, amount);
+        jdbc.update("""
+                INSERT INTO loans (id, number, customer_id, product_id, branch_id, account_id, principal, interest_rate, term_months, method,
+                    grace_months, fee, purpose, status, created_by)
+                VALUES (:id, :number, :customer, :product, :branch, :account, :principal, :rate, :term, :method, :grace, :fee, :purpose, 'APPLIED', :by)
+                """, new MapSqlParameterSource().addValue("id", id).addValue("number", number).addValue("customer", in.customerId())
+                .addValue("product", p.get("id")).addValue("branch", c.get("branch_id")).addValue("account", in.accountId())
+                .addValue("principal", amount).addValue("rate", p.get("interest_rate")).addValue("term", term)
+                .addValue("method", p.get("method")).addValue("grace", p.get("grace_months")).addValue("fee", fee)
+                .addValue("purpose", purpose).addValue("by", maker.id()));
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("loan_id", id.toString());
+        payload.put("number", number);
+        payload.put("customer", c.get("display_name") + " (" + c.get("number") + ")");
+        payload.put("product", p.get("code") + " " + p.get("name"));
+        payload.put("amount", amount.toPlainString());
+        payload.put("term_months", term);
+        payload.put("purpose", purpose);
+        UUID approval = approvals.create(APPROVAL_KIND, cut("Loan " + number + " of " + Money.text(amount) + " RWF over " + term
+                + " months for " + c.get("display_name") + " (" + p.get("name") + ")"), payload, maker);
+        audit.record("loan.applied", "loan", id, Map.of("number", number, "amount", Money.text(amount)));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", id);
+        out.put("number", number);
+        out.put("approval_id", approval);
+        return out;
+    }
+
+    /** Approval disburses: principal into the account, fee out of it (deferred), schedule from today. */
+    @Transactional
+    public String approveLoan(JsonNode payload, StaffPrincipal checker) {
+        UUID id = UUID.fromString(payload.get("loan_id").asText());
+        Map<String, Object> l = loanForUpdate(id);
+        if (!"APPLIED".equals(l.get("status"))) {
+            throw ApiException.conflict("loan_not_applied");
+        }
+        LocalDate today = days.current().date();
+        BigDecimal principal = (BigDecimal) l.get("principal");
+        BigDecimal fee = (BigDecimal) l.get("fee");
+        UUID account = (UUID) l.get("account_id");
+        String number = (String) l.get("number");
+        List<Leg> legs = new ArrayList<>();
+        legs.add(Leg.credit(account, principal, "Loan " + number + " disbursed"));
+        List<GlLeg> gls = new ArrayList<>();
+        gls.add(new GlLeg(gl(LOANS), principal, null, "Loan " + number + " disbursed"));
+        if (fee.signum() > 0) {
+            legs.add(Leg.debit(account, fee, "Loan " + number + " arrangement fee"));
+            gls.add(new GlLeg(gl(DEFERRED_FEES), null, fee, "Loan " + number + " arrangement fee"));
+        }
+        LedgerService.Entry e = ledger.book(new Booking("Loan " + number + " disbursed", "LND", "LOAN", null, (UUID) l.get("branch_id"),
+                (UUID) l.get("created_by"), checker.id(), null, legs, gls, true, null));
+        List<Schedule.Instalment> s = Schedule.build((String) l.get("method"), principal, (BigDecimal) l.get("interest_rate"),
+                (Integer) l.get("term_months"), (Integer) l.get("grace_months"), today);
+        for (Schedule.Instalment i : s) {
+            jdbc.update("INSERT INTO loan_schedule (loan_id, n, due_date, principal, interest) VALUES (:l, :n, :d, :p, :i)",
+                    new MapSqlParameterSource().addValue("l", id).addValue("n", i.n()).addValue("d", i.due())
+                            .addValue("p", i.principal()).addValue("i", i.interest()));
+        }
+        jdbc.update("""
+                UPDATE loans SET status = 'ACTIVE', disbursed_on = :d, maturity_date = :m, outstanding = principal, deferred_fee = fee,
+                    approved_by = :by WHERE id = :id
+                """, new MapSqlParameterSource().addValue("d", today).addValue("m", s.get(s.size() - 1).due())
+                .addValue("by", checker.id()).addValue("id", id));
+        event(id, e.id(), "DISBURSEMENT", principal, null);
+        if (fee.signum() > 0) {
+            event(id, e.id(), "FEE", fee, "Arrangement fee, earned over the term");
+        }
+        audit.record("loan.disbursed", "loan", id, Map.of("number", number, "journal", e.ref()));
+        return e.ref();
+    }
+
+    public void loanRejected(JsonNode payload) {
+        jdbc.update("UPDATE loans SET status = 'REJECTED' WHERE id = :id AND status = 'APPLIED'",
+                Map.of("id", UUID.fromString(payload.get("loan_id").asText())));
+    }
+
+    // ---- repaying ------------------------------------------------------------------------------------------------
+
+    @Transactional
+    public Map<String, Object> repay(UUID id, BigDecimal amount, StaffPrincipal maker) {
+        Money.positive(amount, "amount");
+        LedgerService.Entry e = collect(id, amount, days.current().date(), maker.id(), true, null, false);
+        return Map.of("ref", e.ref());
+    }
+
+    private record Row(int n, LocalDate due, BigDecimal principal, BigDecimal interest, BigDecimal paidPrincipal,
+                       BigDecimal paidInterest, boolean recognised) {
+        BigDecimal unpaidPrincipal() {
+            return principal.subtract(paidPrincipal);
+        }
+
+        BigDecimal unpaidInterest() {
+            return interest.subtract(paidInterest);
+        }
+    }
+
+    private List<Row> rows(UUID loan) {
+        return jdbc.query("SELECT * FROM loan_schedule WHERE loan_id = :l ORDER BY n", Map.of("l", loan), (rs, i) -> new Row(rs.getInt("n"),
+                rs.getObject("due_date", LocalDate.class), rs.getBigDecimal("principal"), rs.getBigDecimal("interest"),
+                rs.getBigDecimal("paid_principal"), rs.getBigDecimal("paid_interest"), rs.getBoolean("interest_recognised")));
+    }
+
+    /** What is owed now: unpaid interest and principal of instalments due on or before {@code asOf}. */
+    BigDecimal dueNow(UUID loan, LocalDate asOf) {
+        return rows(loan).stream().filter(r -> !r.due().isAfter(asOf)).map(r -> r.unpaidInterest().add(r.unpaidPrincipal()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    /** Settles the loan today: what is due plus all principal not yet due (future interest is not charged). */
+    BigDecimal payoff(UUID loan, LocalDate asOf) {
+        return rows(loan).stream().map(r -> r.due().isAfter(asOf) ? r.unpaidPrincipal() : r.unpaidInterest().add(r.unpaidPrincipal()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    /**
+     * Takes {@code amount} from the loan's account: due interest then due principal, oldest first, then principal of
+     * future instalments from the last back. {@code customer} is false for the close-of-business collection.
+     */
+    LedgerService.Entry collect(UUID id, BigDecimal amount, LocalDate asOf, UUID maker, boolean customer, LocalDate closing, boolean dueOnly) {
+        Map<String, Object> l = loanForUpdate(id);
+        if (!"ACTIVE".equals(l.get("status"))) {
+            throw ApiException.conflict("loan_not_active");
+        }
+        List<Row> rows = rows(id);
+        BigDecimal owed = dueOnly ? dueNow(id, asOf) : payoff(id, asOf);
+        if (amount.compareTo(owed) > 0) {
+            throw ApiException.invalid(dueOnly ? "more_than_due" : "more_than_owed", "amount");
+        }
+        String number = (String) l.get("number");
+        BigDecimal left = amount;
+        BigDecimal toInterest = BigDecimal.ZERO;
+        BigDecimal toPrincipal = BigDecimal.ZERO;
+        BigDecimal recognise = BigDecimal.ZERO;
+        Map<Integer, BigDecimal[]> paid = new LinkedHashMap<>();   // n -> {principal, interest}
+        for (Row r : rows) {
+            if (r.due().isAfter(asOf) || left.signum() == 0) {
+                continue;
+            }
+            BigDecimal i = left.min(r.unpaidInterest());
+            left = left.subtract(i);
+            BigDecimal p = left.min(r.unpaidPrincipal());
+            left = left.subtract(p);
+            if (!r.recognised()) {
+                recognise = recognise.add(r.interest());
+            }
+            paid.put(r.n(), new BigDecimal[] {p, i});
+            toInterest = toInterest.add(i);
+            toPrincipal = toPrincipal.add(p);
+        }
+        for (int k = rows.size() - 1; k >= 0 && left.signum() > 0; k--) {
+            Row r = rows.get(k);
+            if (!r.due().isAfter(asOf)) {
+                break;
+            }
+            BigDecimal p = left.min(r.unpaidPrincipal());
+            left = left.subtract(p);
+            paid.put(r.n(), new BigDecimal[] {p, BigDecimal.ZERO});
+            toPrincipal = toPrincipal.add(p);
+        }
+        BigDecimal outstandingAfter = ((BigDecimal) l.get("outstanding")).subtract(toPrincipal);
+        boolean closes = outstandingAfter.signum() == 0;
+        BigDecimal deferred = (BigDecimal) l.get("deferred_fee");
+        String narrative = "Loan " + number + " repayment";
+        List<GlLeg> gls = new ArrayList<>();
+        if (toPrincipal.signum() > 0) {
+            gls.add(new GlLeg(gl(LOANS), null, toPrincipal, narrative + " (principal)"));
+        }
+        if (toInterest.signum() > 0) {
+            gls.add(new GlLeg(gl(INTEREST_RECEIVABLE), null, toInterest, narrative + " (interest)"));
+        }
+        if (recognise.signum() > 0) {
+            gls.add(new GlLeg(gl(INTEREST_RECEIVABLE), recognise, null, "Loan " + number + " interest due"));
+            gls.add(new GlLeg(gl(INTEREST_INCOME), null, recognise, "Loan " + number + " interest due"));
+        }
+        if (closes && deferred.signum() > 0) {
+            gls.add(new GlLeg(gl(DEFERRED_FEES), deferred, null, "Loan " + number + " fee earned on settlement"));
+            gls.add(new GlLeg(gl(FEES), null, deferred, "Loan " + number + " fee earned on settlement"));
+        }
+        LedgerService.Entry e = ledger.book(new Booking(narrative, "LNR", "LOAN", null, (UUID) l.get("branch_id"), maker, null, null,
+                List.of(Leg.debit((UUID) l.get("account_id"), amount, narrative)), gls, customer, closing));
+        for (Row r : rows) {
+            BigDecimal[] pi = paid.get(r.n());
+            boolean due = !r.due().isAfter(asOf);
+            if (pi == null) {
+                continue;
+            }
+            BigDecimal p = pi[0];
+            BigDecimal i = pi[1];
+            boolean cancelInterest = !due && !r.recognised() && r.unpaidPrincipal().subtract(p).signum() == 0;
+            jdbc.update("""
+                    UPDATE loan_schedule SET paid_principal = paid_principal + :p, paid_interest = paid_interest + :i,
+                        interest = CASE WHEN :cancel THEN paid_interest + :i ELSE interest END,
+                        interest_recognised = interest_recognised OR :due
+                    WHERE loan_id = :l AND n = :n
+                    """, new MapSqlParameterSource().addValue("p", p).addValue("i", i).addValue("cancel", cancelInterest)
+                    .addValue("due", due).addValue("l", id).addValue("n", r.n()));
+        }
+        if (closes) {
+            jdbc.update("UPDATE loan_schedule SET interest = paid_interest WHERE loan_id = :l AND due_date > :d AND NOT interest_recognised",
+                    new MapSqlParameterSource().addValue("l", id).addValue("d", asOf));
+        }
+        jdbc.update("""
+                UPDATE loans SET outstanding = :o, deferred_fee = CASE WHEN :closes THEN 0 ELSE deferred_fee END,
+                    status = CASE WHEN :closes THEN 'CLOSED' ELSE status END, closed_on = CASE WHEN :closes THEN CAST(:d AS date) END
+                WHERE id = :id
+                """, new MapSqlParameterSource().addValue("o", outstandingAfter).addValue("closes", closes).addValue("d", asOf).addValue("id", id));
+        if (recognise.signum() > 0) {
+            event(id, e.id(), "INTEREST_DUE", recognise, null);
+        }
+        event(id, e.id(), "REPAYMENT", amount, "Principal " + Money.text(toPrincipal) + ", interest " + Money.text(toInterest));
+        if (closes) {
+            if (((BigDecimal) l.get("provision")).signum() > 0) {
+                releaseProvision(l, closing);
+            }
+            audit.record("loan.closed", "loan", id, Map.of("number", number));
+        }
+        return e;
+    }
+
+    private void releaseProvision(Map<String, Object> l, LocalDate closing) {
+        BigDecimal p = (BigDecimal) l.get("provision");
+        String n = "Loan " + l.get("number") + " provision released";
+        LedgerService.Entry e = ledger.book(new Booking(n, "LNR", "LOAN", null, (UUID) l.get("branch_id"), AccountLedger.SYSTEM, null, null,
+                List.of(), List.of(new GlLeg(gl(PROVISIONS), p, null, n), new GlLeg(gl(PROVISION_EXPENSE), null, p, n)), false, closing));
+        jdbc.update("UPDATE loans SET provision = 0 WHERE id = :id", Map.of("id", l.get("id")));
+        event((UUID) l.get("id"), e.id(), "PROVISION", p.negate(), "Released");
+    }
+
+    // ---- close of business ---------------------------------------------------------------------------------------
+
+    /** Interest of instalments falling due on {@code day}, and the matching share of the deferred fee, are earned. */
+    int recogniseDue(LocalDate day, LocalDate closing) {
+        List<Map<String, Object>> due = jdbc.queryForList("""
+                SELECT s.loan_id, s.n, s.interest, s.interest_recognised, l.number, l.branch_id,
+                       (SELECT count(*) FROM loan_schedule x WHERE x.loan_id = s.loan_id AND x.n >= s.n) AS remaining
+                FROM loan_schedule s JOIN loans l ON l.id = s.loan_id
+                WHERE l.status = 'ACTIVE' AND s.due_date <= :d AND NOT (s.interest_recognised AND s.fee_earned) ORDER BY l.number, s.n
+                """, Map.of("d", day));
+        for (Map<String, Object> r : due) {
+            UUID loan = (UUID) r.get("loan_id");
+            BigDecimal interest = Boolean.TRUE.equals(r.get("interest_recognised")) ? BigDecimal.ZERO : (BigDecimal) r.get("interest");
+            BigDecimal deferred = (BigDecimal) jdbc.queryForObject("SELECT deferred_fee FROM loans WHERE id = :id", Map.of("id", loan), BigDecimal.class);
+            long remaining = ((Number) r.get("remaining")).longValue();
+            BigDecimal fee = remaining <= 1 ? deferred : deferred.divide(BigDecimal.valueOf(remaining), 2, RoundingMode.HALF_UP);
+            String n = "Loan " + r.get("number") + " instalment " + r.get("n") + " due";
+            List<GlLeg> gls = new ArrayList<>();
+            if (interest.signum() > 0) {
+                gls.add(new GlLeg(gl(INTEREST_RECEIVABLE), interest, null, n));
+                gls.add(new GlLeg(gl(INTEREST_INCOME), null, interest, n));
+            }
+            if (fee.signum() > 0) {
+                gls.add(new GlLeg(gl(DEFERRED_FEES), fee, null, n + " (fee earned)"));
+                gls.add(new GlLeg(gl(FEES), null, fee, n + " (fee earned)"));
+            }
+            jdbc.update("UPDATE loan_schedule SET interest_recognised = true, fee_earned = true WHERE loan_id = :l AND n = :n",
+                    Map.of("l", loan, "n", r.get("n")));
+            if (gls.isEmpty()) {
+                continue;
+            }
+            LedgerService.Entry e = ledger.book(new Booking(n, "LNR", "LOAN", null, (UUID) r.get("branch_id"), AccountLedger.SYSTEM, null,
+                    null, List.of(), gls, false, closing));
+            jdbc.update("UPDATE loans SET deferred_fee = deferred_fee - :f WHERE id = :id", Map.of("f", fee, "id", loan));
+            if (interest.signum() > 0) {
+                event(loan, e.id(), "INTEREST_DUE", interest, "Instalment " + r.get("n"));
+            }
+            if (fee.signum() > 0) {
+                event(loan, e.id(), "FEE_EARNED", fee, "Instalment " + r.get("n"));
+            }
+        }
+        return due.size();
+    }
+
+    /** Takes what is due from each loan's account, as far as its available balance allows. */
+    int collectDue(LocalDate day, LocalDate closing) {
+        List<Map<String, Object>> loans = jdbc.queryForList("""
+                SELECT l.id, l.account_id FROM loans l JOIN accounts a ON a.id = l.account_id
+                WHERE l.status = 'ACTIVE' AND a.status = 'ACTIVE' AND a.restriction NOT IN ('NO_DEBITS', 'ALL')
+                  AND EXISTS (SELECT 1 FROM loan_schedule s WHERE s.loan_id = l.id AND s.due_date <= :d
+                              AND s.paid_principal + s.paid_interest < s.principal + s.interest)
+                ORDER BY l.number
+                """, Map.of("d", day));
+        int n = 0;
+        for (Map<String, Object> r : loans) {
+            UUID loan = (UUID) r.get("id");
+            BigDecimal take = ledger.available((UUID) r.get("account_id")).min(dueNow(loan, day));
+            if (take.signum() > 0) {
+                collect(loan, take, day, AccountLedger.SYSTEM, false, closing, true);
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** Days past due from the oldest unpaid instalment, the class they give, and the provision the class needs. */
+    int classify(LocalDate asOf, LocalDate closing) {
+        List<Map<String, Object>> classes = classes();
+        List<Map<String, Object>> loans = jdbc.queryForList("""
+                SELECT l.*, (SELECT min(s.due_date) FROM loan_schedule s WHERE s.loan_id = l.id AND s.due_date <= :d
+                             AND s.paid_principal + s.paid_interest < s.principal + s.interest) AS oldest
+                FROM loans l WHERE l.status = 'ACTIVE' ORDER BY l.number
+                """, Map.of("d", asOf));
+        int changed = 0;
+        for (Map<String, Object> l : loans) {
+            LocalDate oldest = l.get("oldest") == null ? null : ((java.sql.Date) l.get("oldest")).toLocalDate();
+            int dpd = oldest == null ? 0 : (int) ChronoUnit.DAYS.between(oldest, asOf);
+            Map<String, Object> cls = classes.get(0);
+            for (Map<String, Object> c : classes) {
+                if (dpd >= (Integer) c.get("min_days_past_due")) {
+                    cls = c;
+                }
+            }
+            BigDecimal target = ((BigDecimal) l.get("outstanding")).multiply((BigDecimal) cls.get("provision_percent"))
+                    .divide(HUNDRED, 2, RoundingMode.HALF_UP);
+            BigDecimal delta = target.subtract((BigDecimal) l.get("provision"));
+            UUID id = (UUID) l.get("id");
+            if (delta.signum() != 0) {
+                String n = "Loan " + l.get("number") + " provision (" + cls.get("name") + ", " + dpd + " days past due)";
+                BigDecimal abs = delta.abs();
+                List<GlLeg> gls = delta.signum() > 0
+                        ? List.of(new GlLeg(gl(PROVISION_EXPENSE), abs, null, n), new GlLeg(gl(PROVISIONS), null, abs, n))
+                        : List.of(new GlLeg(gl(PROVISIONS), abs, null, n), new GlLeg(gl(PROVISION_EXPENSE), null, abs, n));
+                LedgerService.Entry e = ledger.book(new Booking(n, "LNR", "LOAN", null, (UUID) l.get("branch_id"), AccountLedger.SYSTEM,
+                        null, null, List.of(), gls, false, closing));
+                event(id, e.id(), "PROVISION", delta, cls.get("name") + ", " + dpd + " days past due");
+            }
+            if (!cls.get("code").equals(l.get("class")) || delta.signum() != 0 || dpd != (Integer) l.get("days_past_due")) {
+                if (!cls.get("code").equals(l.get("class"))) {
+                    audit.record("loan.classified", "loan", id, Map.of("number", l.get("number"), "class", cls.get("code"), "days_past_due", dpd));
+                }
+                jdbc.update("UPDATE loans SET days_past_due = :d, class = :c, provision = :p WHERE id = :id",
+                        new MapSqlParameterSource().addValue("d", dpd).addValue("c", cls.get("code")).addValue("p", target).addValue("id", id));
+                changed++;
+            }
+        }
+        return changed;
+    }
+
+    // ---- write-off -----------------------------------------------------------------------------------------------
+
+    @Transactional
+    public UUID requestWriteOff(UUID id, String reason, StaffPrincipal maker) {
+        Map<String, Object> l = loan(id);
+        if (!"ACTIVE".equals(l.get("status"))) {
+            throw ApiException.conflict("loan_not_active");
+        }
+        if (reason == null || reason.isBlank() || reason.length() > 200) {
+            throw ApiException.invalid("required", "reason");
+        }
+        return approvals.create(WRITE_OFF_KIND, cut("Write off loan " + l.get("number") + ", " + Money.text((BigDecimal) l.get("outstanding"))
+                + " RWF outstanding, " + l.get("days_past_due") + " days past due: " + reason.trim()),
+                Map.of("loan_id", id.toString(), "reason", reason.trim()), maker);
+    }
+
+    @Transactional
+    public String approveWriteOff(JsonNode payload, UUID maker, StaffPrincipal checker) {
+        UUID id = UUID.fromString(payload.get("loan_id").asText());
+        Map<String, Object> l = loanForUpdate(id);
+        if (!"ACTIVE".equals(l.get("status"))) {
+            throw ApiException.conflict("loan_not_active");
+        }
+        BigDecimal principal = (BigDecimal) l.get("outstanding");
+        BigDecimal interest = jdbc.queryForObject("""
+                SELECT coalesce(sum(interest - paid_interest), 0) FROM loan_schedule WHERE loan_id = :id AND interest_recognised
+                """, Map.of("id", id), BigDecimal.class);
+        BigDecimal provision = ((BigDecimal) l.get("provision")).min(principal.add(interest));
+        BigDecimal expense = principal.add(interest).subtract(provision);
+        BigDecimal deferred = (BigDecimal) l.get("deferred_fee");
+        String n = "Loan " + l.get("number") + " written off";
+        List<GlLeg> gls = new ArrayList<>();
+        if (principal.signum() > 0) {
+            gls.add(new GlLeg(gl(LOANS), null, principal, n));
+        }
+        if (interest.signum() > 0) {
+            gls.add(new GlLeg(gl(INTEREST_RECEIVABLE), null, interest, n));
+        }
+        if (provision.signum() > 0) {
+            gls.add(new GlLeg(gl(PROVISIONS), provision, null, n));
+        }
+        if (expense.signum() > 0) {
+            gls.add(new GlLeg(gl(PROVISION_EXPENSE), expense, null, n));
+        }
+        BigDecimal leftover = ((BigDecimal) l.get("provision")).subtract(provision);
+        if (leftover.signum() > 0) {
+            gls.add(new GlLeg(gl(PROVISIONS), leftover, null, n + " (provision released)"));
+            gls.add(new GlLeg(gl(PROVISION_EXPENSE), null, leftover, n + " (provision released)"));
+        }
+        if (deferred.signum() > 0) {
+            gls.add(new GlLeg(gl(DEFERRED_FEES), deferred, null, n + " (fee)"));
+            gls.add(new GlLeg(gl(FEES), null, deferred, n + " (fee)"));
+        }
+        if (gls.isEmpty()) {
+            throw ApiException.conflict("nothing_to_write_off");
+        }
+        LedgerService.Entry e = ledger.book(new Booking(n, "LNR", "LOAN", null, (UUID) l.get("branch_id"), maker, checker.id(), null,
+                List.of(), gls, false, null));
+        jdbc.update("""
+                UPDATE loans SET status = 'WRITTEN_OFF', outstanding = 0, provision = 0, deferred_fee = 0, closed_on = :d WHERE id = :id
+                """, new MapSqlParameterSource().addValue("d", days.current().date()).addValue("id", id));
+        event(id, e.id(), "WRITE_OFF", principal.add(interest), payload.get("reason").asText());
+        audit.record("loan.written_off", "loan", id, Map.of("number", l.get("number"), "journal", e.ref()));
+        return e.ref();
+    }
+
+    // ---- reading -------------------------------------------------------------------------------------------------
+
+    public List<Map<String, Object>> list(UUID customer, String status, String q) {
+        MapSqlParameterSource p = new MapSqlParameterSource().addValue("c", customer).addValue("s", status == null || status.isBlank() ? null : status)
+                .addValue("q", q == null || q.isBlank() ? null : "%" + q.trim().toLowerCase(Locale.ROOT) + "%");
+        return jdbc.queryForList("""
+                SELECT l.id, l.number, l.status, l.principal, l.outstanding, l.interest_rate, l.term_months, l.disbursed_on, l.maturity_date,
+                       l.days_past_due, l.class, l.provision, c.display_name AS customer, c.number AS customer_number, p.code AS product
+                FROM loans l JOIN customers c ON c.id = l.customer_id JOIN loan_products p ON p.id = l.product_id
+                WHERE (CAST(:c AS uuid) IS NULL OR l.customer_id = :c) AND (CAST(:s AS text) IS NULL OR l.status = :s)
+                  AND (CAST(:q AS text) IS NULL OR lower(c.display_name) LIKE :q OR lower(l.number) LIKE :q)
+                ORDER BY l.created_at DESC LIMIT 200
+                """, p);
+    }
+
+    public Map<String, Object> get(UUID id) {
+        Map<String, Object> l = new LinkedHashMap<>(jdbc.queryForList("""
+                SELECT l.*, c.display_name AS customer, c.number AS customer_number, p.code AS product, p.name AS product_name,
+                       a.number AS account_number, k.name AS class_name
+                FROM loans l JOIN customers c ON c.id = l.customer_id JOIN loan_products p ON p.id = l.product_id
+                JOIN accounts a ON a.id = l.account_id JOIN loan_classes k ON k.code = l.class WHERE l.id = :id
+                """, Map.of("id", id)).stream().findFirst().orElseThrow(ApiException::notFound));
+        LocalDate today = days.current().date();
+        l.put("schedule", jdbc.queryForList("SELECT * FROM loan_schedule WHERE loan_id = :id ORDER BY n", Map.of("id", id)));
+        l.put("events", jdbc.queryForList("""
+                SELECT e.kind, e.amount, e.note, e.created_at, j.ref, j.business_date FROM loan_events e JOIN journal_entries j ON j.id = e.journal_id
+                WHERE e.loan_id = :id ORDER BY e.id
+                """, Map.of("id", id)));
+        boolean active = "ACTIVE".equals(l.get("status"));
+        l.put("due_now", active ? dueNow(id, today) : BigDecimal.ZERO);
+        l.put("payoff", active ? payoff(id, today) : BigDecimal.ZERO);
+        return l;
+    }
+
+    /** The book by class: how many loans, what they owe, and what is provided against them. */
+    public Map<String, Object> portfolio() {
+        List<Map<String, Object>> rows = jdbc.queryForList("""
+                SELECT k.code, k.name, k.min_days_past_due, k.provision_percent, count(l.id) AS loans,
+                       coalesce(sum(l.outstanding), 0) AS outstanding, coalesce(sum(l.provision), 0) AS provision
+                FROM loan_classes k LEFT JOIN loans l ON l.class = k.code AND l.status = 'ACTIVE'
+                GROUP BY k.code, k.name, k.min_days_past_due, k.provision_percent ORDER BY k.min_days_past_due
+                """, Map.of());
+        BigDecimal outstanding = BigDecimal.ZERO;
+        BigDecimal npl = BigDecimal.ZERO;
+        BigDecimal provision = BigDecimal.ZERO;
+        for (Map<String, Object> r : rows) {
+            BigDecimal o = (BigDecimal) r.get("outstanding");
+            outstanding = outstanding.add(o);
+            provision = provision.add((BigDecimal) r.get("provision"));
+            if (List.of("SUBSTANDARD", "DOUBTFUL", "LOSS").contains(r.get("code"))) {
+                npl = npl.add(o);
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("classes", rows);
+        out.put("outstanding", outstanding);
+        out.put("provision", provision);
+        out.put("non_performing", npl);
+        out.put("npl_ratio", outstanding.signum() == 0 ? BigDecimal.ZERO : npl.multiply(HUNDRED).divide(outstanding, 2, RoundingMode.HALF_UP));
+        return out;
+    }
+
+    // ---- helpers -------------------------------------------------------------------------------------------------
+
+    private Map<String, Object> product(String code) {
+        List<Map<String, Object>> found = jdbc.queryForList("SELECT * FROM loan_products WHERE code = :c",
+                Map.of("c", code == null ? "" : code.trim().toUpperCase(Locale.ROOT)));
+        if (found.isEmpty() || !"ACTIVE".equals(found.get(0).get("status"))) {
+            throw ApiException.invalid("unknown_product", "product_code");
+        }
+        return found.get(0);
+    }
+
+    private static void checkLimits(Map<String, Object> p, BigDecimal amount, int term) {
+        if (amount.compareTo((BigDecimal) p.get("min_amount")) < 0 || amount.compareTo((BigDecimal) p.get("max_amount")) > 0) {
+            throw ApiException.invalid("outside_product_limits", "amount");
+        }
+        if (term < (Integer) p.get("min_term") || term > (Integer) p.get("max_term")) {
+            throw ApiException.invalid("outside_product_limits", "term_months");
+        }
+    }
+
+    private static BigDecimal fee(Map<String, Object> p, BigDecimal amount) {
+        return amount.multiply((BigDecimal) p.get("fee_percent")).divide(HUNDRED, 2, RoundingMode.HALF_UP);
+    }
+
+    private Map<String, Object> loan(UUID id) {
+        return jdbc.queryForList("SELECT * FROM loans WHERE id = :id", Map.of("id", id)).stream().findFirst().orElseThrow(ApiException::notFound);
+    }
+
+    private Map<String, Object> loanForUpdate(UUID id) {
+        return jdbc.queryForList("SELECT * FROM loans WHERE id = :id FOR UPDATE", Map.of("id", id)).stream().findFirst()
+                .orElseThrow(ApiException::notFound);
+    }
+
+    private UUID gl(String code) {
+        return jdbc.queryForObject("SELECT id FROM gl_accounts WHERE code = :c", Map.of("c", code), UUID.class);
+    }
+
+    private boolean exists(String sql, String value) {
+        Integer n = jdbc.queryForObject(sql, Map.of("c", value), Integer.class);
+        return n != null && n > 0;
+    }
+
+    private void event(UUID loan, long journal, String kind, BigDecimal amount, String note) {
+        jdbc.update("INSERT INTO loan_events (loan_id, journal_id, kind, amount, note) VALUES (:l, :j, :k, :a, :n)",
+                new MapSqlParameterSource().addValue("l", loan).addValue("j", journal).addValue("k", kind).addValue("a", amount)
+                        .addValue("n", note == null ? null : cut(note)));
+    }
+
+    private static String cut(String s) {
+        return s.length() > 200 ? s.substring(0, 200) : s;
+    }
+}
