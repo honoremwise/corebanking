@@ -51,7 +51,7 @@ CREATE TABLE loans (
     grace_months     integer       NOT NULL,
     fee              numeric(20,2) NOT NULL DEFAULT 0,
     purpose          varchar(200)  NOT NULL,
-    status           varchar(10)   NOT NULL CHECK (status IN ('APPLIED', 'ACTIVE', 'CLOSED', 'REJECTED', 'WRITTEN_OFF')),
+    status           varchar(12)   NOT NULL CHECK (status IN ('APPLIED', 'ACTIVE', 'CLOSED', 'REJECTED', 'WRITTEN_OFF')),
     disbursed_on     date,
     maturity_date    date,
     outstanding      numeric(20,2) NOT NULL DEFAULT 0 CHECK (outstanding >= 0),
