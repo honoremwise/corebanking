@@ -366,6 +366,7 @@ export class NewCustomerPage implements OnInit {
   imports: [FormsModule, RouterLink, TitleCasePipe],
   template: `
     @if (error()) { <p class="alert error">{{ error() }}</p> }
+    @if (exemptNotice()) { <p class="alert ok">{{ exemptNotice() }}</p> }
     @if (customer(); as c) {
       <div class="page-head">
         <div>
@@ -375,7 +376,11 @@ export class NewCustomerPage implements OnInit {
             <span class="tag" [class.good]="c.status === 'ACTIVE'" [class.warn]="c.status === 'PENDING'" [class.bad]="c.status === 'REJECTED'">{{ statusName(c.status) }}</span>
             <span class="tag {{ risk(c.risk_rating) }}">{{ c.risk_rating | titlecase }} risk</span>
             @if (c.pep) { <span class="tag bad">Politically exposed</span> }
+            @if (c.tax_exempt) { <span class="tag">Exempt from withholding tax</span> }
             <span class="muted small">{{ c.type === 'COMPANY' ? 'Company' : 'Individual' }} · {{ c.branch_code }} {{ c.branch_name }}</span>
+            @if (c.status === 'ACTIVE' && canExempt()) {
+              <button class="btn ghost small" type="button" (click)="exemption(c.id, !c.tax_exempt)">{{ c.tax_exempt ? 'End tax exemption' : 'Exempt from withholding tax' }}</button>
+            }
           </div>
         </div>
       </div>
@@ -500,10 +505,21 @@ export class CustomerPage implements OnInit {
 
   readonly accounts = signal<AccountRow[]>([]);
   readonly canOpenAccount = computed(() => this.session.has('CUSTOMER_SERVICE', 'BRANCH_MANAGER'));
+  readonly canExempt = computed(() => this.session.has('CUSTOMER_SERVICE', 'COMPLIANCE'));
+  readonly exemptNotice = signal<string | null>(null);
   readonly accNum = (n: string) => (n && n.length === 12 ? `${n.slice(0, 4)} ${n.slice(4, 8)} ${n.slice(8)}` : n);
   readonly documentKinds = Object.entries(DOCUMENT_KINDS);
   readonly busy = signal(false);
   readonly docError = signal<string | null>(null);
+
+  exemption(id: string, exempt: boolean): void {
+    const reason = prompt(exempt ? 'Why is this customer exempt (e.g. the RRA exemption letter)?' : 'Why does the exemption end?');
+    if (!reason || !reason.trim()) return;
+    this.api.taxExemption(id, exempt, reason.trim()).subscribe({
+      next: () => this.exemptNotice.set('Sent to finance for approval.'),
+      error: (e) => this.error.set(message(problem(e).code)),
+    });
+  }
   docKind = 'NATIONAL_ID';
   docNote = '';
   docFile: File | null = null;

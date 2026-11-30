@@ -51,10 +51,12 @@ public class AccountService {
     private final BusinessDateService days;
     private final AuditService audit;
     private final rw.corebanking.fx.Rates rates;
+    private final rw.corebanking.tax.WithholdingTax tax;
 
     public AccountService(NamedParameterJdbcTemplate jdbc, AccountLedger ledger, LedgerService journal, ApprovalService approvals,
-                          BusinessDateService days, AuditService audit, rw.corebanking.fx.Rates rates) {
+                          BusinessDateService days, AuditService audit, rw.corebanking.fx.Rates rates, rw.corebanking.tax.WithholdingTax tax) {
         this.rates = rates;
+        this.tax = tax;
         this.jdbc = jdbc;
         this.ledger = ledger;
         this.journal = journal;
@@ -434,10 +436,17 @@ public class AccountService {
         BigDecimal interest = ((BigDecimal) a.get("accrued_interest")).setScale(2, RoundingMode.DOWN);
         Map<String, Object> p0 = one("SELECT interest_gl_id FROM products WHERE id = :id", (UUID) a.get("product_id"));
         if (interest.signum() > 0 && p0.get("interest_gl_id") != null) {
-            ledger.book(new Booking("Interest to closure of " + format((String) a.get("number")), "INT", "INTEREST", null,
-                    (UUID) a.get("branch_id"), maker, checker.id(), null, List.of(Leg.credit(id, interest, null)),
-                    List.of(new GlLeg((UUID) p0.get("interest_gl_id"), rates.toBase(((String) a.get("currency")).trim(), interest, null), null, null)),
-                    false, null));
+            String currency = ((String) a.get("currency")).trim();
+            BigDecimal wht = tax.on(id, interest);
+            BigDecimal grossBase = rates.toBase(currency, interest, null);
+            BigDecimal taxBase = grossBase.subtract(rates.toBase(currency, interest.subtract(wht), null));
+            List<GlLeg> gls = new ArrayList<>(List.of(new GlLeg((UUID) p0.get("interest_gl_id"), grossBase, null, null)));
+            if (taxBase.signum() > 0) {
+                gls.add(new GlLeg(tax.gl(), null, taxBase, "Withholding tax"));
+            }
+            LedgerService.Entry e = ledger.book(new Booking("Interest to closure of " + format((String) a.get("number")), "INT", "INTEREST", null,
+                    (UUID) a.get("branch_id"), maker, checker.id(), null, List.of(Leg.credit(id, interest.subtract(wht), null)), gls, false, null));
+            tax.record(id, e.id(), e.businessDate(), currency, interest, wht, taxBase);
         }
         BigDecimal balance = jdbc.queryForObject("SELECT balance FROM accounts WHERE id = :id", Map.of("id", id), BigDecimal.class);
         if (balance.signum() > 0) {

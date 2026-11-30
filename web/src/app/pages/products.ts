@@ -10,7 +10,7 @@ const LINES: Record<string, string> = { CURRENT: 'Current account', SAVINGS: 'Sa
 interface ProductForm {
   id?: string; code: string; name: string; line: string; balance_gl_code: string; interest_gl_code: string; interest_rate: string;
   capitalise: string; min_balance: string; min_opening: string; dormant_after_days: string; term_days: string; charge_codes: Set<string>; status: string;
-  currency: string;
+  currency: string; tier_method: string; tiers: string;
 }
 interface ChargeForm {
   id?: string; code: string; name: string; kind: string; event: string; flat_amount: string; percent: string; min_amount: string;
@@ -45,6 +45,13 @@ interface ChargeForm {
             <label>Balances GL (liability, system only)<select name="pbgl" [(ngModel)]="f.balance_gl_code" required>
               <option value="">Choose…</option>@for (g of gls('LIABILITY', true, f.currency); track g.id) { <option [value]="g.code">{{ g.code }} · {{ g.name }}</option> }</select></label>
             <label>Interest rate (% a year)<input name="prate" class="num" [(ngModel)]="f.interest_rate" inputmode="decimal"></label>
+            @if (f.line !== 'FIXED_DEPOSIT') {
+              <label>Tiered rates<select name="ptier" [(ngModel)]="f.tier_method"><option value="NONE">No tiers (one rate)</option>
+                <option value="LEVEL">By level: the whole balance at its tier's rate</option><option value="BAND">By band: each slice at its own rate</option></select></label>
+              @if (f.tier_method !== 'NONE') {
+                <label>Tiers (from balance:rate, …)<input name="ptiers" [(ngModel)]="f.tiers" placeholder="0:2, 1000000:4, 10000000:6"></label>
+              }
+            }
             <label>Interest expense GL<select name="pigl" [(ngModel)]="f.interest_gl_code">
               <option value="">None</option>@for (g of gls('EXPENSE', false); track g.id) { <option [value]="g.code">{{ g.code }} · {{ g.name }}</option> }</select></label>
             <label>Interest is added<select name="pcap" [(ngModel)]="f.capitalise">
@@ -104,7 +111,7 @@ interface ChargeForm {
           @for (p of products(); track p.id) {
             <tr><td class="ref">{{ p.code }}</td><td>{{ p.name }} @if (p.status === 'RETIRED') { <span class="tag">Retired</span> }</td>
               <td class="small">{{ lineName(p.line) }}</td><td class="ref small">{{ p.balance_gl_code }}</td>
-              <td class="num">{{ rate(p.interest_rate) }}%</td><td class="num">{{ fmt(p.min_balance) }}</td>
+              <td class="num">@if (p.tier_method !== 'NONE') { <span class="small">{{ p.tier_method === 'BAND' ? 'Bands' : 'Levels' }}: @for (t of p.tiers; track t.from_balance) { {{ rate(t.rate) }}% from {{ fmt(t.from_balance) }}; }</span> } @else { {{ rate(p.interest_rate) }}% }</td><td class="num">{{ fmt(p.min_balance) }}</td>
               <td class="small">{{ p.term_days ? p.term_days + ' days' : p.dormant_after_days ? 'dormant after ' + p.dormant_after_days + ' days' : '' }}</td>
               <td class="small ref">{{ p.charge_codes.join(', ') }}</td><td class="num">{{ p.accounts }}</td>
               <td class="num">@if (canEdit()) { <button class="btn ghost small" type="button" (click)="editProduct(p)">Change</button> }</td></tr>
@@ -173,7 +180,7 @@ export class ProductsPage implements OnInit {
   newProduct(): void {
     this.cf.set(null);
     this.pf.set({ code: '', name: '', line: 'SAVINGS', balance_gl_code: '', interest_gl_code: '', interest_rate: '0', capitalise: 'MONTHLY',
-      min_balance: '0', min_opening: '0', dormant_after_days: '365', term_days: '', charge_codes: new Set(), status: 'ACTIVE', currency: 'RWF' });
+      min_balance: '0', min_opening: '0', dormant_after_days: '365', term_days: '', charge_codes: new Set(), status: 'ACTIVE', currency: 'RWF', tier_method: 'NONE', tiers: '' });
   }
 
   editProduct(p: Product): void {
@@ -181,7 +188,8 @@ export class ProductsPage implements OnInit {
     this.pf.set({ id: p.id, code: p.code, name: p.name, line: p.line, balance_gl_code: p.balance_gl_code, interest_gl_code: p.interest_gl_code ?? '',
       interest_rate: String(Number(p.interest_rate)), capitalise: p.capitalise, min_balance: String(Number(p.min_balance)),
       min_opening: String(Number(p.min_opening)), dormant_after_days: p.dormant_after_days ? String(p.dormant_after_days) : '',
-      term_days: p.term_days ? String(p.term_days) : '', charge_codes: new Set(p.charge_codes), status: p.status, currency: p.currency });
+      term_days: p.term_days ? String(p.term_days) : '', charge_codes: new Set(p.charge_codes), status: p.status, currency: p.currency,
+      tier_method: p.tier_method ?? 'NONE', tiers: (p.tiers ?? []).map((t) => `${Number(t.from_balance)}:${Number(t.rate)}`).join(', ') });
   }
 
   lineChanged(f: ProductForm): void {
@@ -212,6 +220,8 @@ export class ProductsPage implements OnInit {
       interest_rate: n(f.interest_rate) ?? '0', capitalise: f.capitalise, min_balance: n(f.min_balance), min_opening: n(f.min_opening),
       dormant_after_days: f.line === 'FIXED_DEPOSIT' ? null : n(f.dormant_after_days), term_days: f.line === 'FIXED_DEPOSIT' ? n(f.term_days) : null,
       charge_codes: f.line === 'FIXED_DEPOSIT' ? [] : [...f.charge_codes], status: f.status, currency: f.currency,
+      tier_method: f.tier_method, tiers: f.tier_method === 'NONE' ? [] : f.tiers.split(',').map((t) => t.trim()).filter((t) => t)
+        .map((t) => { const [from, rate] = t.split(':'); return { from_balance: (from ?? '').replace(/[\s,]/g, ''), rate: (rate ?? '').trim() }; }),
     }, f.id), () => this.pf.set(null));
   }
 

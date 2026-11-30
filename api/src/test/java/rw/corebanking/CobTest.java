@@ -64,7 +64,7 @@ class CobTest extends AccountTestSupport {
         LocalDate monthEnd = p.withDayOfMonth(p.lengthOfMonth());
         int days = (int) ChronoUnit.DAYS.between(p, monthEnd) + 1;  // p .. month end, each closed
         moveTo(monthEnd.plusDays(1));
-        assertThat(balance(acct)).isEqualTo(String.format("%d.00", 1000000 + 100 * days - 1000));
+        assertThat(balance(acct)).isEqualTo(String.format("%d.00", 1000000 + 85 * days - 1000));   // 15% withholding tax on the interest
         var st = ok(mvc.perform(get("/api/accounts/" + acct + "/statement").param("from", p.toString())
                 .param("to", monthEnd.toString()).with(as(officer))));
         List<String> codes = new java.util.ArrayList<>();
@@ -85,7 +85,7 @@ class CobTest extends AccountTestSupport {
         String fd = open(c, "FD7-" + suffix, Map.of("amount", "365000", "funding_account_id", current));  // 100.00 a day
         assertThat(balance(current)).isEqualTo("135000.00");
         moveTo(p.plusDays(8));
-        assertThat(balance(current)).isEqualTo(String.format("%d.00", 135000 + 365000 + 700));  // 7 days at 100.00
+        assertThat(balance(current)).isEqualTo(String.format("%d.00", 135000 + 365000 + 595));  // 7 days at 100.00, less 15% withholding tax
         assertThat(ok(mvc.perform(get("/api/accounts/" + fd).with(as(officer)))).get("status").asText()).isEqualTo("CLOSED");
     }
 
