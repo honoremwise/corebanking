@@ -102,8 +102,8 @@ public class AccountService {
             funding = ownAccount(in.fundingAccountId(), in.customerId(), "funding_account_id");
             payout = in.payoutAccountId() == null ? funding : ownAccount(in.payoutAccountId(), in.customerId(), "payout_account_id");
             for (UUID x : List.of(funding, payout)) {
-                String c = jdbc.queryForObject("SELECT currency FROM accounts WHERE id = :id", Map.of("id", x), String.class).trim();
-                if (!c.equals(((String) p.get("currency")).trim())) {
+                String ccy = jdbc.queryForObject("SELECT currency FROM accounts WHERE id = :id", Map.of("id", x), String.class).trim();
+                if (!ccy.equals(((String) p.get("currency")).trim())) {
                     throw ApiException.invalid("deposit_currency_mismatch", x.equals(funding) ? "funding_account_id" : "payout_account_id");
                 }
             }
