@@ -1,7 +1,7 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
-import { Observable } from 'rxjs';
+import { Observable, forkJoin, map, of, switchMap } from 'rxjs';
 import { Api, AccountRow, CustomerRow, GlAccount, Loan, LoanClass, LoanPreview, LoanProduct, LoanRow, Portfolio, problem } from '../core/api';
 import { Session } from '../core/session';
 import { amount, message } from '../core/text';
@@ -308,7 +308,8 @@ export class LoansPage implements OnInit {
     @if (error()) { <p class="alert error" role="alert">{{ error() }}</p> }
     @if (loan(); as l) {
       <div class="page-head"><div><h1>Loan {{ l.number }}</h1>
-        <p class="muted"><a [routerLink]="['/customers', l.customer_id]">{{ l.customer }}</a> · {{ l.product }} {{ l.product_name }} · {{ statusName(l.status) }}</p></div></div>
+        <p class="muted"><a [routerLink]="['/customers', l.customer_id]">{{ l.customer }}</a> · {{ l.product }} {{ l.product_name }} · {{ statusName(l.status) }}
+          @if (l.restructured) { · <span class="tag warn">restructured {{ l.restructure_count > 1 ? l.restructure_count + ' times' : '' }} on {{ l.restructured_on }}</span> }</p></div></div>
       <div class="cols">
         <section class="sheet">
           <h2>Terms</h2>
@@ -330,6 +331,7 @@ export class LoansPage implements OnInit {
             <dt>To settle today</dt><dd>{{ fmt(l.payoff) }} RWF</dd>
             <dt>Days past due</dt><dd>{{ l.days_past_due }} · {{ l.class_name }}</dd>
             <dt>Provision</dt><dd>{{ fmt(l.provision) }} RWF</dd>
+            <dt>Security held</dt><dd>{{ fmt(l.collateral_value) }} RWF{{ l.cover_percent !== null ? ' · covers ' + l.cover_percent + '%' : '' }}</dd>
             @if (l.suspended !== '0' && l.suspended !== '0.00') { <dt>Interest in suspense</dt><dd>{{ fmt(l.suspended) }} RWF <span class="muted small">(not income until paid)</span></dd> }
           </dl>
           @if (l.status === 'ACTIVE' && session.can('loan.repay')) {
@@ -347,6 +349,49 @@ export class LoansPage implements OnInit {
           }
         </section>
       </div>
+      <h2>Collateral and guarantors</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Kind</th><th>Description</th><th>Reference</th><th>Guarantor / account</th><th class="num">Value</th><th>Status</th><th></th></tr></thead>
+        <tbody>@for (k of l.collateral; track k.id) {
+          <tr><td>{{ kindName(k.kind) }}</td><td>{{ k.description }}@if (k.valued_on) { <span class="muted small">valued {{ k.valued_on }}</span> }</td>
+            <td class="small">{{ k.reference ?? '' }}</td>
+            <td class="small">{{ k.guarantor_customer ?? k.guarantor_name ?? '' }}@if (k.account_number) { <span class="ref">{{ k.account_number }}</span> <span class="muted">(lien)</span> }</td>
+            <td class="num">{{ fmt(k.value) }}</td><td><span class="tag" [class.ok]="k.status === 'ACTIVE'">{{ k.status === 'ACTIVE' ? 'Held' : 'Released' }}</span></td>
+            <td>@if (k.status === 'ACTIVE' && l.status === 'ACTIVE' && session.can('loan.collateral')) {
+              <button class="btn ghost small" type="button" (click)="release(k.id)">Ask to release</button> }</td></tr>
+        } @empty { <tr><td colspan="7" class="muted">No security recorded.</td></tr> }</tbody></table></div>
+      @if ((l.status === 'ACTIVE' || l.status === 'APPLIED') && session.can('loan.collateral')) {
+        <form class="grid" (ngSubmit)="addCollateral()">
+          <label>Kind<select name="ck" [(ngModel)]="col.kind">
+            @for (k of kinds; track k[0]) { <option [value]="k[0]">{{ k[1] }}</option> }</select></label>
+          <label class="wide">Description<input name="cd" [(ngModel)]="col.description" maxlength="300" required></label>
+          <label>Value (RWF)<input name="cv" class="num" [(ngModel)]="col.value" inputmode="decimal" required></label>
+          @if (col.kind === 'DEPOSIT') {
+            <label>Account held (number or id)<input name="ca" [(ngModel)]="col.account" required></label>
+          } @else if (col.kind === 'GUARANTEE') {
+            <label>Guarantor customer (number or id, if a customer)<input name="cg" [(ngModel)]="col.guarantor"></label>
+            <label>Or the guarantor's name<input name="cgn" [(ngModel)]="col.guarantor_name" maxlength="200"></label>
+          } @else {
+            <label>Reference (title deed, UPI, plate…)<input name="cr" [(ngModel)]="col.reference" maxlength="100"></label>
+            <label>Valued on<input name="cvo" type="date" [(ngModel)]="col.valued_on"></label>
+          }
+          <div class="wide actions"><button class="btn" type="submit" [disabled]="busy()">Record</button></div>
+        </form>
+        <p class="muted small">A deposit is held as a lien: the amount cannot be withdrawn until the loan is repaid or a credit manager approves its release.
+          Everything is released when the loan is repaid.</p>
+      }
+      @if (l.status === 'ACTIVE' && session.can('loan.restructure')) {
+        <h2>Restructure</h2>
+        <form class="grid" (ngSubmit)="restructure()">
+          <label>New rate (% a year)<input name="rr" class="num" [(ngModel)]="rs.interest_rate" inputmode="decimal" required></label>
+          <label>New term (months, from today)<input name="rt" class="num" [(ngModel)]="rs.term_months" required></label>
+          <label>Interest only (months)<input name="rg" class="num" [(ngModel)]="rs.grace_months"></label>
+          <label class="wide">Reason<input name="rre" [(ngModel)]="rs.reason" maxlength="200" required></label>
+          <div class="wide actions"><button class="btn" type="submit" [disabled]="busy()">Ask the credit manager</button></div>
+        </form>
+        <p class="muted small">The principal still owed, overdue principal included, is spread over the new term. Interest already due stays due.
+          The loan stays marked as restructured.</p>
+      }
       @if (l.schedule.length) {
         <h2>Schedule</h2>
         <div class="table-wrap"><table>
@@ -377,6 +422,46 @@ export class LoanPage implements OnInit {
   readonly fmt = (v: string | number | null | undefined) => (v === null || v === undefined ? '' : amount(String(v)));
   amt = '';
   reason = '';
+  readonly kinds = [['LAND', 'Land'], ['BUILDING', 'Building'], ['VEHICLE', 'Vehicle'], ['EQUIPMENT', 'Equipment'], ['DEPOSIT', 'Deposit (lien)'],
+    ['GUARANTEE', 'Guarantee'], ['OTHER', 'Other']];
+  col: Record<string, string> = { kind: 'LAND', description: '', value: '', account: '', guarantor: '', guarantor_name: '', reference: '', valued_on: '' };
+  rs: Record<string, string> = { interest_rate: '', term_months: '', grace_months: '0', reason: '' };
+
+  kindName(k: string): string {
+    return this.kinds.find((x) => x[0] === k)?.[1] ?? k;
+  }
+
+  addCollateral(): void {
+    const id = this.loan()!.id;
+    const c = this.col;
+    const body: Record<string, unknown> = { kind: c['kind'], description: c['description'], value: clean(c['value']),
+      reference: c['reference'] || null, valued_on: c['valued_on'] || null, guarantor_name: c['guarantor_name'] || null };
+    const lookups: Observable<unknown>[] = [];
+    const resolve = (v: string, key: string, kind: 'account' | 'customer') => {
+      if (!v) return;
+      if (/^[0-9a-f-]{36}$/i.test(v.trim())) { body[key] = v.trim(); return; }
+      lookups.push(kind === 'account' ? this.api.accounts({ q: v.trim() }).pipe(map((r: AccountRow[]) => { body[key] = r.find((a) => a.number === v.trim())?.id ?? r[0]?.id; }))
+        : this.api.customers({ q: v.trim() }).pipe(map((pg) => { const r = pg.items; body[key] = r.find((x) => x.number === v.trim())?.id ?? r[0]?.id; })));
+    };
+    if (c['kind'] === 'DEPOSIT') resolve(c['account'], 'account_id', 'account');
+    if (c['kind'] === 'GUARANTEE') resolve(c['guarantor'], 'guarantor_customer_id', 'customer');
+    const call = (lookups.length ? forkJoin(lookups) : of([])).pipe(switchMap(() => this.api.addCollateral(id, body)));
+    this.run(call, () => { this.col = { ...this.col, description: '', value: '', account: '', guarantor: '', guarantor_name: '', reference: '' };
+      return 'Recorded.'; });
+  }
+
+  release(item: string): void {
+    const reason = prompt('Why release it before the loan is repaid?');
+    if (!reason) return;
+    this.run(this.api.releaseCollateral(this.loan()!.id, item, reason), () => 'The release is waiting for a credit manager.');
+  }
+
+  restructure(): void {
+    const r = this.rs;
+    this.run(this.api.restructureLoan(this.loan()!.id, { interest_rate: clean(r['interest_rate']), term_months: Number(r['term_months']),
+      grace_months: Number(r['grace_months'] || 0), reason: r['reason'] }), () => { this.rs = { interest_rate: '', term_months: '', grace_months: '0', reason: '' };
+      return 'The restructuring is waiting for a credit manager.'; });
+  }
 
   ngOnInit(): void {
     this.load();

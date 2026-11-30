@@ -45,6 +45,7 @@ public class LoanService {
     public static final String APPROVAL_KIND = "LOAN_APPROVAL";
     public static final String WRITE_OFF_KIND = "LOAN_WRITE_OFF";
     public static final String CLASSES_KIND = "LOAN_CLASSES";
+    public static final String RESTRUCTURE_KIND = "LOAN_RESTRUCTURE";
 
     static final String LOANS = "1400";
     static final String INTEREST_RECEIVABLE = "1410";
@@ -63,10 +64,12 @@ public class LoanService {
     private final BusinessDateService days;
     private final AuditService audit;
     private final rw.corebanking.credit.Exposure exposure;
+    private final Collateral collateral;
 
     public LoanService(NamedParameterJdbcTemplate jdbc, AccountLedger ledger, ApprovalService approvals, BusinessDateService days,
-                       AuditService audit, rw.corebanking.credit.Exposure exposure) {
+                       AuditService audit, rw.corebanking.credit.Exposure exposure, Collateral collateral) {
         this.exposure = exposure;
+        this.collateral = collateral;
         this.jdbc = jdbc;
         this.ledger = ledger;
         this.approvals = approvals;
@@ -497,6 +500,7 @@ public class LoanService {
     }
 
     public void loanRejected(JsonNode payload) {
+        collateral.releaseAll(UUID.fromString(payload.get("loan_id").asText()));
         jdbc.update("UPDATE loans SET status = 'REJECTED' WHERE id = :id AND status = 'APPLIED'",
                 Map.of("id", UUID.fromString(payload.get("loan_id").asText())));
     }
@@ -670,6 +674,7 @@ public class LoanService {
             if (((BigDecimal) l.get("provision")).signum() > 0) {
                 releaseProvision(l, closing);
             }
+            collateral.releaseAll(id);
             audit.record("loan.closed", "loan", id, Map.of("number", number));
         }
         return e;
@@ -804,9 +809,10 @@ public class LoanService {
         jdbc.update("DELETE FROM loan_snapshots WHERE business_date = :d", Map.of("d", day));
         jdbc.update("DELETE FROM overdraft_snapshots WHERE business_date = :d", Map.of("d", day));
         int n = jdbc.update("""
-                INSERT INTO loan_snapshots (business_date, loan_id, customer_id, status, outstanding, days_past_due, class, provision, suspended, sector)
+                INSERT INTO loan_snapshots (business_date, loan_id, customer_id, status, outstanding, days_past_due, class, provision, suspended, sector,
+                    restructured)
                 SELECT :d, l.id, l.customer_id, l.status, l.outstanding, l.days_past_due, l.class, l.provision,
-                       coalesce((SELECT sum(s.suspended) FROM loan_schedule s WHERE s.loan_id = l.id), 0), l.sector
+                       coalesce((SELECT sum(s.suspended) FROM loan_schedule s WHERE s.loan_id = l.id), 0), l.sector, l.restructured
                 FROM loans l WHERE l.status = 'ACTIVE'
                 """, Map.of("d", day));
         jdbc.update("""
@@ -906,6 +912,91 @@ public class LoanService {
         return e.ref();
     }
 
+    // ---- restructuring --------------------------------------------------------------------------------------------
+
+    public record RestructureIn(BigDecimal interestRate, Integer termMonths, Integer graceMonths, String reason) {}
+
+    /**
+     * New terms for a borrower in difficulty: the principal still owed (overdue principal included) is spread over a
+     * new term at a new rate, from today. Interest already due stays due. The loan is marked restructured for good.
+     */
+    @Transactional
+    public UUID requestRestructure(UUID id, RestructureIn in, StaffPrincipal maker) {
+        Map<String, Object> l = loanForUpdate(id);
+        if (!"ACTIVE".equals(l.get("status"))) {
+            throw ApiException.conflict("loan_not_active");
+        }
+        BigDecimal rate = in.interestRate();
+        if (rate == null || rate.signum() < 0 || rate.compareTo(HUNDRED) > 0) {
+            throw ApiException.invalid("invalid_rate", "interest_rate");
+        }
+        int term = in.termMonths() == null ? 0 : in.termMonths();
+        int grace = in.graceMonths() == null ? 0 : in.graceMonths();
+        if (term < 1 || term > 360) {
+            throw ApiException.invalid("invalid_term", "term_months");
+        }
+        if (grace < 0 || grace >= term) {
+            throw ApiException.invalid("invalid_grace", "grace_months");
+        }
+        if (in.reason() == null || in.reason().isBlank()) {
+            throw ApiException.invalid("required", "reason");
+        }
+        Integer pending = jdbc.queryForObject("""
+                SELECT count(*) FROM approvals WHERE kind = :k AND status = 'PENDING' AND payload ->> 'loan_id' = :id
+                """, Map.of("k", RESTRUCTURE_KIND, "id", id.toString()), Integer.class);
+        if (pending != null && pending > 0) {
+            throw ApiException.conflict("restructure_pending");
+        }
+        BigDecimal outstanding = (BigDecimal) l.get("outstanding");
+        List<Schedule.Instalment> s = Schedule.build((String) l.get("method"), outstanding, rate, term, grace, days.current().date());
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("loan_id", id.toString());
+        payload.put("number", l.get("number"));
+        payload.put("outstanding", outstanding.toPlainString());
+        payload.put("interest_rate", rate.toPlainString());
+        payload.put("term_months", term);
+        payload.put("grace_months", grace);
+        payload.put("first_instalment", s.get(0).total().toPlainString());
+        payload.put("reason", in.reason().trim());
+        return approvals.create(RESTRUCTURE_KIND, cut("Restructure loan " + l.get("number") + ": " + Money.text(outstanding) + " RWF over "
+                + term + " months at " + rate.stripTrailingZeros().toPlainString() + "% (was " + ((BigDecimal) l.get("interest_rate"))
+                .stripTrailingZeros().toPlainString() + "%): " + in.reason().trim()), payload, maker);
+    }
+
+    @Transactional
+    public String approveRestructure(JsonNode p) {
+        UUID id = UUID.fromString(p.get("loan_id").asText());
+        Map<String, Object> l = loanForUpdate(id);
+        if (!"ACTIVE".equals(l.get("status"))) {
+            throw ApiException.conflict("loan_not_active");
+        }
+        LocalDate today = days.current().date();
+        BigDecimal rate = new BigDecimal(p.get("interest_rate").asText());
+        int term = p.get("term_months").asInt();
+        BigDecimal outstanding = (BigDecimal) l.get("outstanding");
+        // The old instalments keep what was paid and the interest already due; their unpaid principal moves to the new ones.
+        jdbc.update("""
+                UPDATE loan_schedule SET principal = paid_principal,
+                    interest = CASE WHEN due_date > :d AND NOT interest_recognised THEN paid_interest ELSE interest END,
+                    interest_recognised = interest_recognised OR due_date > :d, fee_earned = fee_earned OR due_date > :d
+                WHERE loan_id = :l
+                """, new MapSqlParameterSource().addValue("l", id).addValue("d", today));
+        Integer last = jdbc.queryForObject("SELECT coalesce(max(n), 0) FROM loan_schedule WHERE loan_id = :l", Map.of("l", id), Integer.class);
+        List<Schedule.Instalment> s = Schedule.build((String) l.get("method"), outstanding, rate, term, p.get("grace_months").asInt(), today);
+        for (Schedule.Instalment i : s) {
+            jdbc.update("INSERT INTO loan_schedule (loan_id, n, due_date, principal, interest) VALUES (:l, :n, :d, :p, :i)",
+                    new MapSqlParameterSource().addValue("l", id).addValue("n", last + i.n()).addValue("d", i.due())
+                            .addValue("p", i.principal()).addValue("i", i.interest()));
+        }
+        jdbc.update("""
+                UPDATE loans SET interest_rate = :r, term_months = :t, maturity_date = :m, restructured = true, restructured_on = :d,
+                    restructure_count = restructure_count + 1 WHERE id = :id
+                """, new MapSqlParameterSource().addValue("r", rate).addValue("t", term).addValue("m", s.get(s.size() - 1).due())
+                .addValue("d", today).addValue("id", id));
+        audit.record("loan.restructured", "loan", id, Map.of("number", l.get("number"), "rate", rate.toPlainString(), "term", term));
+        return (String) l.get("number");
+    }
+
     // ---- reading -------------------------------------------------------------------------------------------------
 
     public List<Map<String, Object>> list(UUID customer, String status, String q) {
@@ -913,7 +1004,7 @@ public class LoanService {
                 .addValue("q", q == null || q.isBlank() ? null : "%" + q.trim().toLowerCase(Locale.ROOT) + "%");
         return jdbc.queryForList("""
                 SELECT l.id, l.number, l.status, l.principal, l.outstanding, l.interest_rate, l.term_months, l.disbursed_on, l.maturity_date,
-                       l.days_past_due, l.class, l.provision, c.display_name AS customer, c.number AS customer_number, p.code AS product
+                       l.days_past_due, l.class, l.provision, l.restructured, c.display_name AS customer, c.number AS customer_number, p.code AS product
                 FROM loans l JOIN customers c ON c.id = l.customer_id JOIN loan_products p ON p.id = l.product_id
                 WHERE (CAST(:c AS uuid) IS NULL OR l.customer_id = :c) AND (CAST(:s AS text) IS NULL OR l.status = :s)
                   AND (CAST(:q AS text) IS NULL OR lower(c.display_name) LIKE :q OR lower(l.number) LIKE :q)
@@ -938,6 +1029,8 @@ public class LoanService {
         l.put("due_now", active ? dueNow(id, today) : BigDecimal.ZERO);
         l.put("payoff", active ? payoff(id, today) : BigDecimal.ZERO);
         l.put("suspended", jdbc.queryForObject("SELECT coalesce(sum(suspended), 0) FROM loan_schedule WHERE loan_id = :id", Map.of("id", id), BigDecimal.class));
+        l.put("collateral", collateral.of(id));
+        l.putAll(collateral.cover(id, active ? (BigDecimal) l.get("outstanding") : null));
         return l;
     }
 

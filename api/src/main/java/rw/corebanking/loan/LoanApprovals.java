@@ -59,6 +59,31 @@ public class LoanApprovals {
     }
 
     @Bean
+    public ApprovalHandler loanRestructureApproval(ObjectProvider<LoanService> s) {
+        return handler(s, LoanService.RESTRUCTURE_KIND, Role.CREDIT_MANAGER, (l, p, m, c) -> l.approveRestructure(p), false);
+    }
+
+    @Bean
+    public ApprovalHandler collateralReleaseApproval(ObjectProvider<Collateral> s) {
+        return new ApprovalHandler() {
+            @Override
+            public String kind() {
+                return Collateral.RELEASE_KIND;
+            }
+
+            @Override
+            public Role checkerRole() {
+                return Role.CREDIT_MANAGER;
+            }
+
+            @Override
+            public String apply(JsonNode payload, UUID makerId, StaffPrincipal checker) {
+                return s.getObject().approveRelease(payload, checker);
+            }
+        };
+    }
+
+    @Bean
     public ApprovalHandler loanWriteOffApproval(ObjectProvider<LoanService> s) {
         return handler(s, LoanService.WRITE_OFF_KIND, Role.FINANCE, (l, p, m, c) -> l.approveWriteOff(p, m, c), false);
     }

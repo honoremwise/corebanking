@@ -40,14 +40,14 @@ public class BnrReturns {
         Map<String, Object> params = new java.util.HashMap<>();
         params.put("d", d);
         if (!d.isBefore(days.current().date())) {
-            return new Book("(SELECT id AS loan_id, customer_id, status, outstanding, days_past_due, class, provision, sector FROM loans WHERE status = 'ACTIVE')",
+            return new Book("(SELECT id AS loan_id, customer_id, status, outstanding, days_past_due, class, provision, sector, restructured FROM loans WHERE status = 'ACTIVE')",
                     "(SELECT id AS account_id, customer_id, overdraft_limit, balance FROM accounts WHERE overdraft_limit > 0 OR balance < 0)", params, null);
         }
         LocalDate snap = jdbc.queryForObject("SELECT max(business_date) FROM loan_snapshots WHERE business_date <= :d", Map.of("d", d), LocalDate.class);
         LocalDate osnap = jdbc.queryForObject("SELECT max(business_date) FROM overdraft_snapshots WHERE business_date <= :d", Map.of("d", d), LocalDate.class);
         params.put("snap", snap == null ? LocalDate.of(1900, 1, 1) : snap);
         params.put("osnap", osnap == null ? LocalDate.of(1900, 1, 1) : osnap);
-        return new Book("(SELECT loan_id, customer_id, status, outstanding, days_past_due, class, provision, sector FROM loan_snapshots WHERE business_date = :snap)",
+        return new Book("(SELECT loan_id, customer_id, status, outstanding, days_past_due, class, provision, sector, restructured FROM loan_snapshots WHERE business_date = :snap)",
                 "(SELECT account_id, customer_id, overdraft_limit, balance FROM overdraft_snapshots WHERE business_date = :osnap)", params, snap);
     }
 
@@ -94,6 +94,17 @@ public class BnrReturns {
         return false;
     }
 
+    /** The GL codes used for one lending role: the bank's own and any a loan product names instead. */
+    private List<String> lending(String column, String bankCode) {
+        List<String> codes = new ArrayList<>(jdbc.queryForList("""
+                SELECT DISTINCT g.code FROM loan_products p JOIN gl_accounts g ON g.id = p.%s
+                """.formatted(column), Map.of(), String.class));
+        if (!codes.contains(bankCode)) {
+            codes.add(bankCode);
+        }
+        return codes;
+    }
+
     private static BigDecimal pct(BigDecimal a, BigDecimal b) {
         return b.signum() == 0 ? null : a.multiply(HUNDRED).divide(b, 2, RoundingMode.HALF_UP);
     }
@@ -111,8 +122,10 @@ public class BnrReturns {
         BigDecimal assets = sum(b, r -> "ASSET".equals(r.get("type")));
         BigDecimal liquid = sum(b, r -> code(r, "1010", "1020", "1100", "1200", "1210", "1300"));
         BigDecimal deposits = sum(b, r -> code(r, "2010", "2020", "2030"));
-        BigDecimal loans = sum(b, r -> code(r, "1400"));
-        BigDecimal provisions = sum(b, r -> code(r, "1490")).negate();
+        List<String> loanGls = lending("loans_gl_id", "1400");
+        List<String> provisionGls = lending("provision_gl_id", "1490");
+        BigDecimal loans = sum(b, r -> code(r, loanGls.toArray(String[]::new)));
+        BigDecimal provisions = sum(b, r -> code(r, provisionGls.toArray(String[]::new))).negate();
         BigDecimal rwa = b.stream().filter(r -> "ASSET".equals(r.get("type")))
                 .map(r -> ((BigDecimal) r.get("balance")).multiply((BigDecimal) r.get("weight")).divide(HUNDRED, 2, RoundingMode.HALF_UP))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -161,8 +174,13 @@ public class BnrReturns {
                 """.formatted(src.loans()), src.params()));
         out.put("interest_in_suspense", jdbc.queryForObject("""
                 SELECT coalesce(sum(l.credit - l.debit), 0) FROM journal_lines l JOIN gl_accounts g ON g.id = l.gl_account_id
-                JOIN journal_entries j ON j.id = l.entry_id WHERE g.code = '2460' AND j.business_date <= :d
-                """, Map.of("d", d), BigDecimal.class));
+                JOIN journal_entries j ON j.id = l.entry_id WHERE g.code IN (:codes) AND j.business_date <= :d
+                """, Map.of("d", d, "codes", lending("suspense_gl_id", "2460")), BigDecimal.class));
+        out.put("restructured", jdbc.queryForMap("""
+                SELECT count(*) AS loans, coalesce(sum(outstanding), 0) AS outstanding,
+                       coalesce(sum(outstanding) FILTER (WHERE class IN (SELECT code FROM loan_classes WHERE non_performing)), 0) AS non_performing
+                FROM %s l WHERE restructured
+                """.formatted(src.loans()), src.params()));
         out.put("written_off", jdbc.queryForMap("""
                 SELECT count(*) AS loans, coalesce(sum(e.amount), 0) AS amount FROM loan_events e JOIN journal_entries j ON j.id = e.journal_id
                 WHERE e.kind = 'WRITE_OFF' AND j.business_date <= :d
