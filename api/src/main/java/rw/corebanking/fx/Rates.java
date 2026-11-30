@@ -67,6 +67,14 @@ public class Rates {
         return amount.multiply(on(currency, day).mid()).setScale(2, RoundingMode.HALF_UP);
     }
 
+    /** {@code rwf} in the currency at the mid rate, to the cent (charges set in RWF, taken from a foreign account). */
+    public BigDecimal fromBase(String currency, BigDecimal rwf, LocalDate day) {
+        if (rwf == null || !foreign(currency)) {
+            return rwf;
+        }
+        return rwf.divide(on(currency, day).mid(), 2, RoundingMode.HALF_UP);
+    }
+
     public UUID position(String currency) {
         return gl("1950-" + currency);
     }

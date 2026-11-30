@@ -53,6 +53,7 @@ public class LoanService {
     static final String INTEREST_INCOME = "4010";
     static final String FEES = "4100";
     static final String PROVISION_EXPENSE = "5300";
+    static final String SUSPENSE = "2460";
 
     private static final BigDecimal HUNDRED = new BigDecimal("100");
 
@@ -360,7 +361,7 @@ public class LoanService {
     }
 
     private record Row(int n, LocalDate due, BigDecimal principal, BigDecimal interest, BigDecimal paidPrincipal,
-                       BigDecimal paidInterest, boolean recognised) {
+                       BigDecimal paidInterest, boolean recognised, BigDecimal suspended) {
         BigDecimal unpaidPrincipal() {
             return principal.subtract(paidPrincipal);
         }
@@ -373,7 +374,14 @@ public class LoanService {
     private List<Row> rows(UUID loan) {
         return jdbc.query("SELECT * FROM loan_schedule WHERE loan_id = :l ORDER BY n", Map.of("l", loan), (rs, i) -> new Row(rs.getInt("n"),
                 rs.getObject("due_date", LocalDate.class), rs.getBigDecimal("principal"), rs.getBigDecimal("interest"),
-                rs.getBigDecimal("paid_principal"), rs.getBigDecimal("paid_interest"), rs.getBoolean("interest_recognised")));
+                rs.getBigDecimal("paid_principal"), rs.getBigDecimal("paid_interest"), rs.getBoolean("interest_recognised"),
+                rs.getBigDecimal("suspended")));
+    }
+
+    /** Whether the loan's class is non-performing: its interest goes to suspense (2460), not income, until paid. */
+    private boolean nonPerforming(Object classCode) {
+        Boolean npl = jdbc.queryForObject("SELECT non_performing FROM loan_classes WHERE code = :c", Map.of("c", classCode), Boolean.class);
+        return Boolean.TRUE.equals(npl);
     }
 
     /** What is owed now: unpaid interest and principal of instalments due on or before {@code asOf}. */
@@ -403,11 +411,14 @@ public class LoanService {
             throw ApiException.invalid(dueOnly ? "more_than_due" : "more_than_owed", "amount");
         }
         String number = (String) l.get("number");
+        boolean npl = nonPerforming(l.get("class"));
         BigDecimal left = amount;
         BigDecimal toInterest = BigDecimal.ZERO;
         BigDecimal toPrincipal = BigDecimal.ZERO;
         BigDecimal recognise = BigDecimal.ZERO;
-        Map<Integer, BigDecimal[]> paid = new LinkedHashMap<>();   // n -> {principal, interest}
+        BigDecimal recogniseSuspended = BigDecimal.ZERO;
+        BigDecimal release = BigDecimal.ZERO;
+        Map<Integer, BigDecimal[]> paid = new LinkedHashMap<>();   // n -> {principal, interest, suspended after}
         for (Row r : rows) {
             if (r.due().isAfter(asOf) || left.signum() == 0) {
                 continue;
@@ -416,10 +427,19 @@ public class LoanService {
             left = left.subtract(i);
             BigDecimal p = left.min(r.unpaidPrincipal());
             left = left.subtract(p);
+            BigDecimal suspended = r.suspended();
             if (!r.recognised()) {
-                recognise = recognise.add(r.interest());
+                if (npl) {
+                    recogniseSuspended = recogniseSuspended.add(r.interest());
+                    suspended = suspended.add(r.interest());
+                } else {
+                    recognise = recognise.add(r.interest());
+                }
             }
-            paid.put(r.n(), new BigDecimal[] {p, i});
+            // Interest paid on a non-performing loan is earned when paid: out of suspense into income.
+            BigDecimal freed = i.min(suspended);
+            release = release.add(freed);
+            paid.put(r.n(), new BigDecimal[] {p, i, suspended.subtract(freed)});
             toInterest = toInterest.add(i);
             toPrincipal = toPrincipal.add(p);
         }
@@ -430,7 +450,7 @@ public class LoanService {
             }
             BigDecimal p = left.min(r.unpaidPrincipal());
             left = left.subtract(p);
-            paid.put(r.n(), new BigDecimal[] {p, BigDecimal.ZERO});
+            paid.put(r.n(), new BigDecimal[] {p, BigDecimal.ZERO, r.suspended()});
             toPrincipal = toPrincipal.add(p);
         }
         BigDecimal outstandingAfter = ((BigDecimal) l.get("outstanding")).subtract(toPrincipal);
@@ -448,6 +468,14 @@ public class LoanService {
             gls.add(new GlLeg(gl(INTEREST_RECEIVABLE), recognise, null, "Loan " + number + " interest due"));
             gls.add(new GlLeg(gl(INTEREST_INCOME), null, recognise, "Loan " + number + " interest due"));
         }
+        if (recogniseSuspended.signum() > 0) {
+            gls.add(new GlLeg(gl(INTEREST_RECEIVABLE), recogniseSuspended, null, "Loan " + number + " interest due (in suspense)"));
+            gls.add(new GlLeg(gl(SUSPENSE), null, recogniseSuspended, "Loan " + number + " interest due (in suspense)"));
+        }
+        if (release.signum() > 0) {
+            gls.add(new GlLeg(gl(SUSPENSE), release, null, "Loan " + number + " suspended interest paid"));
+            gls.add(new GlLeg(gl(INTEREST_INCOME), null, release, "Loan " + number + " suspended interest paid"));
+        }
         if (closes && deferred.signum() > 0) {
             gls.add(new GlLeg(gl(DEFERRED_FEES), deferred, null, "Loan " + number + " fee earned on settlement"));
             gls.add(new GlLeg(gl(FEES), null, deferred, "Loan " + number + " fee earned on settlement"));
@@ -462,13 +490,14 @@ public class LoanService {
             }
             BigDecimal p = pi[0];
             BigDecimal i = pi[1];
+            BigDecimal suspendedAfter = pi[2];
             boolean cancelInterest = !due && !r.recognised() && r.unpaidPrincipal().subtract(p).signum() == 0;
             jdbc.update("""
                     UPDATE loan_schedule SET paid_principal = paid_principal + :p, paid_interest = paid_interest + :i,
                         interest = CASE WHEN :cancel THEN paid_interest + :i ELSE interest END,
-                        interest_recognised = interest_recognised OR :due
+                        interest_recognised = interest_recognised OR :due, suspended = :s
                     WHERE loan_id = :l AND n = :n
-                    """, new MapSqlParameterSource().addValue("p", p).addValue("i", i).addValue("cancel", cancelInterest)
+                    """, new MapSqlParameterSource().addValue("p", p).addValue("i", i).addValue("cancel", cancelInterest).addValue("s", suspendedAfter)
                     .addValue("due", due).addValue("l", id).addValue("n", r.n()));
         }
         if (closes) {
@@ -480,8 +509,11 @@ public class LoanService {
                     status = CASE WHEN :closes THEN 'CLOSED' ELSE status END, closed_on = CASE WHEN :closes THEN CAST(:d AS date) END
                 WHERE id = :id
                 """, new MapSqlParameterSource().addValue("o", outstandingAfter).addValue("closes", closes).addValue("d", asOf).addValue("id", id));
-        if (recognise.signum() > 0) {
-            event(id, e.id(), "INTEREST_DUE", recognise, null);
+        if (recognise.add(recogniseSuspended).signum() > 0) {
+            event(id, e.id(), "INTEREST_DUE", recognise.add(recogniseSuspended), recogniseSuspended.signum() > 0 ? "In suspense" : null);
+        }
+        if (release.signum() > 0) {
+            event(id, e.id(), "SUSPENSE_RELEASED", release, "Interest paid, earned");
         }
         event(id, e.id(), "REPAYMENT", amount, "Principal " + Money.text(toPrincipal) + ", interest " + Money.text(toInterest));
         if (closes) {
@@ -507,9 +539,9 @@ public class LoanService {
     /** Interest of instalments falling due on {@code day}, and the matching share of the deferred fee, are earned. */
     int recogniseDue(LocalDate day, LocalDate closing) {
         List<Map<String, Object>> due = jdbc.queryForList("""
-                SELECT s.loan_id, s.n, s.interest, s.interest_recognised, l.number, l.branch_id,
+                SELECT s.loan_id, s.n, s.interest, s.interest_recognised, l.number, l.branch_id, k.non_performing,
                        (SELECT count(*) FROM loan_schedule x WHERE x.loan_id = s.loan_id AND x.n >= s.n) AS remaining
-                FROM loan_schedule s JOIN loans l ON l.id = s.loan_id
+                FROM loan_schedule s JOIN loans l ON l.id = s.loan_id JOIN loan_classes k ON k.code = l.class
                 WHERE l.status = 'ACTIVE' AND s.due_date <= :d AND NOT (s.interest_recognised AND s.fee_earned) ORDER BY l.number, s.n
                 """, Map.of("d", day));
         for (Map<String, Object> r : due) {
@@ -520,16 +552,17 @@ public class LoanService {
             BigDecimal fee = remaining <= 1 ? deferred : deferred.divide(BigDecimal.valueOf(remaining), 2, RoundingMode.HALF_UP);
             String n = "Loan " + r.get("number") + " instalment " + r.get("n") + " due";
             List<GlLeg> gls = new ArrayList<>();
+            boolean suspend = Boolean.TRUE.equals(r.get("non_performing"));
             if (interest.signum() > 0) {
                 gls.add(new GlLeg(gl(INTEREST_RECEIVABLE), interest, null, n));
-                gls.add(new GlLeg(gl(INTEREST_INCOME), null, interest, n));
+                gls.add(new GlLeg(gl(suspend ? SUSPENSE : INTEREST_INCOME), null, interest, n + (suspend ? " (in suspense)" : "")));
             }
             if (fee.signum() > 0) {
                 gls.add(new GlLeg(gl(DEFERRED_FEES), fee, null, n + " (fee earned)"));
                 gls.add(new GlLeg(gl(FEES), null, fee, n + " (fee earned)"));
             }
-            jdbc.update("UPDATE loan_schedule SET interest_recognised = true, fee_earned = true WHERE loan_id = :l AND n = :n",
-                    Map.of("l", loan, "n", r.get("n")));
+            jdbc.update("UPDATE loan_schedule SET interest_recognised = true, fee_earned = true, suspended = suspended + :s WHERE loan_id = :l AND n = :n",
+                    Map.of("l", loan, "n", r.get("n"), "s", suspend ? interest : BigDecimal.ZERO));
             if (gls.isEmpty()) {
                 continue;
             }
@@ -537,7 +570,7 @@ public class LoanService {
                     null, List.of(), gls, false, closing));
             jdbc.update("UPDATE loans SET deferred_fee = deferred_fee - :f WHERE id = :id", Map.of("f", fee, "id", loan));
             if (interest.signum() > 0) {
-                event(loan, e.id(), "INTEREST_DUE", interest, "Instalment " + r.get("n"));
+                event(loan, e.id(), "INTEREST_DUE", interest, "Instalment " + r.get("n") + (suspend ? ", in suspense" : ""));
             }
             if (fee.signum() > 0) {
                 event(loan, e.id(), "FEE_EARNED", fee, "Instalment " + r.get("n"));
@@ -601,6 +634,9 @@ public class LoanService {
                         null, null, List.of(), gls, false, closing));
                 event(id, e.id(), "PROVISION", delta, cls.get("name") + ", " + dpd + " days past due");
             }
+            if (Boolean.TRUE.equals(cls.get("non_performing"))) {
+                suspend(l, closing);
+            }
             if (!cls.get("code").equals(l.get("class")) || delta.signum() != 0 || dpd != (Integer) l.get("days_past_due")) {
                 if (!cls.get("code").equals(l.get("class"))) {
                     audit.record("loan.classified", "loan", id, Map.of("number", l.get("number"), "class", cls.get("code"), "days_past_due", dpd));
@@ -611,6 +647,39 @@ public class LoanService {
             }
         }
         return changed;
+    }
+
+    /** Loans and overdrafts as they stand at the end of {@code day}, kept so returns can be produced for past dates. */
+    int snapshot(LocalDate day) {
+        jdbc.update("DELETE FROM loan_snapshots WHERE business_date = :d", Map.of("d", day));
+        jdbc.update("DELETE FROM overdraft_snapshots WHERE business_date = :d", Map.of("d", day));
+        int n = jdbc.update("""
+                INSERT INTO loan_snapshots (business_date, loan_id, customer_id, status, outstanding, days_past_due, class, provision, suspended, sector)
+                SELECT :d, l.id, l.customer_id, l.status, l.outstanding, l.days_past_due, l.class, l.provision,
+                       coalesce((SELECT sum(s.suspended) FROM loan_schedule s WHERE s.loan_id = l.id), 0), l.sector
+                FROM loans l WHERE l.status = 'ACTIVE'
+                """, Map.of("d", day));
+        jdbc.update("""
+                INSERT INTO overdraft_snapshots (business_date, account_id, customer_id, overdraft_limit, balance)
+                SELECT :d, a.id, a.customer_id, a.overdraft_limit, a.balance FROM accounts a WHERE a.overdraft_limit > 0 OR a.balance < 0
+                """, Map.of("d", day));
+        return n;
+    }
+
+    /** A non-performing loan's interest already in income but not paid is taken back out, into suspense. */
+    private void suspend(Map<String, Object> l, LocalDate closing) {
+        UUID id = (UUID) l.get("id");
+        BigDecimal amount = jdbc.queryForObject("""
+                SELECT coalesce(sum(interest - paid_interest - suspended), 0) FROM loan_schedule WHERE loan_id = :id AND interest_recognised
+                """, Map.of("id", id), BigDecimal.class);
+        if (amount.signum() <= 0) {
+            return;
+        }
+        String n = "Loan " + l.get("number") + " non-performing: unpaid interest to suspense";
+        LedgerService.Entry e = ledger.book(new Booking(n, "LNR", "LOAN", null, (UUID) l.get("branch_id"), AccountLedger.SYSTEM, null, null,
+                List.of(), List.of(new GlLeg(gl(INTEREST_INCOME), amount, null, n), new GlLeg(gl(SUSPENSE), null, amount, n)), false, closing));
+        jdbc.update("UPDATE loan_schedule SET suspended = interest - paid_interest WHERE loan_id = :id AND interest_recognised", Map.of("id", id));
+        event(id, e.id(), "SUSPENDED", amount, "Unpaid interest out of income");
     }
 
     // ---- write-off -----------------------------------------------------------------------------------------------
@@ -640,8 +709,12 @@ public class LoanService {
         BigDecimal interest = jdbc.queryForObject("""
                 SELECT coalesce(sum(interest - paid_interest), 0) FROM loan_schedule WHERE loan_id = :id AND interest_recognised
                 """, Map.of("id", id), BigDecimal.class);
-        BigDecimal provision = ((BigDecimal) l.get("provision")).min(principal.add(interest));
-        BigDecimal expense = principal.add(interest).subtract(provision);
+        // Interest held in suspense was never income: it is simply cleared. The rest is a loss, met first by the provision.
+        BigDecimal suspendedTotal = jdbc.queryForObject("SELECT coalesce(sum(suspended), 0) FROM loan_schedule WHERE loan_id = :id",
+                Map.of("id", id), BigDecimal.class);
+        BigDecimal earned = interest.subtract(suspendedTotal);
+        BigDecimal provision = ((BigDecimal) l.get("provision")).min(principal.add(earned));
+        BigDecimal expense = principal.add(earned).subtract(provision);
         BigDecimal deferred = (BigDecimal) l.get("deferred_fee");
         String n = "Loan " + l.get("number") + " written off";
         List<GlLeg> gls = new ArrayList<>();
@@ -650,6 +723,9 @@ public class LoanService {
         }
         if (interest.signum() > 0) {
             gls.add(new GlLeg(gl(INTEREST_RECEIVABLE), null, interest, n));
+        }
+        if (suspendedTotal.signum() > 0) {
+            gls.add(new GlLeg(gl(SUSPENSE), suspendedTotal, null, n + " (interest in suspense)"));
         }
         if (provision.signum() > 0) {
             gls.add(new GlLeg(gl(PROVISIONS), provision, null, n));
@@ -674,6 +750,7 @@ public class LoanService {
         jdbc.update("""
                 UPDATE loans SET status = 'WRITTEN_OFF', outstanding = 0, provision = 0, deferred_fee = 0, closed_on = :d WHERE id = :id
                 """, new MapSqlParameterSource().addValue("d", days.current().date()).addValue("id", id));
+        jdbc.update("UPDATE loan_schedule SET suspended = 0 WHERE loan_id = :id", Map.of("id", id));
         event(id, e.id(), "WRITE_OFF", principal.add(interest), payload.get("reason").asText());
         audit.record("loan.written_off", "loan", id, Map.of("number", l.get("number"), "journal", e.ref()));
         return e.ref();
@@ -710,6 +787,7 @@ public class LoanService {
         boolean active = "ACTIVE".equals(l.get("status"));
         l.put("due_now", active ? dueNow(id, today) : BigDecimal.ZERO);
         l.put("payoff", active ? payoff(id, today) : BigDecimal.ZERO);
+        l.put("suspended", jdbc.queryForObject("SELECT coalesce(sum(suspended), 0) FROM loan_schedule WHERE loan_id = :id", Map.of("id", id), BigDecimal.class));
         return l;
     }
 

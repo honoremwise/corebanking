@@ -155,9 +155,6 @@ const MESSAGES: Record<string, string> = {
   amount_too_small: 'Too small to exchange.',
   gl_currency_mismatch: 'The GL account is in another currency than the product.',
   currency_cannot_change: 'A product\'s currency cannot change.',
-  foreign_deposits_not_supported: 'Fixed deposits are in RWF for now.',
-  no_charges_in_foreign_currency: 'Charges are in RWF: attach none to a foreign-currency product.',
-  cash_in_rwf_only: 'The cash desk handles RWF accounts only.',
   rwf_accounts_only: 'Use an RWF account.',
   currency_mismatch: 'The two accounts are in different currencies.',
   tiers_required: 'Give the tiers (up to ten).',
@@ -184,6 +181,8 @@ const MESSAGES: Record<string, string> = {
   admin_role_needs: 'The administrator role stays on and keeps staff, role management and approving role changes.',
   role_conflict_for_holders: 'Someone holding this role would then mix administration or audit with moving money.',
   duplicate_role: 'A role with this code already exists.',
+  count_every_currency: 'Count every currency in the till.',
+  deposit_currency_mismatch: 'The deposit is paid from and into accounts in its own currency.',
   unknown: 'Something went wrong. Try again.',
 };
 

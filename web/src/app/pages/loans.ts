@@ -8,7 +8,8 @@ import { amount, message } from '../core/text';
 
 const STATUS: Record<string, string> = { APPLIED: 'Waiting for approval', ACTIVE: 'Active', CLOSED: 'Repaid', REJECTED: 'Rejected', WRITTEN_OFF: 'Written off' };
 const METHODS: Record<string, string> = { ANNUITY: 'Equal instalments (annuity)', DECLINING: 'Equal principal, declining interest', FLAT: 'Flat interest' };
-const EVENTS: Record<string, string> = { DISBURSEMENT: 'Disbursed', FEE: 'Arrangement fee taken', FEE_EARNED: 'Fee earned', INTEREST_DUE: 'Interest due',
+const EVENTS: Record<string, string> = { DISBURSEMENT: 'Disbursed', FEE: 'Arrangement fee taken', FEE_EARNED: 'Fee earned', INTEREST_DUE: 'Interest due', SUSPENDED: 'Interest to suspense (non-performing)',
+  SUSPENSE_RELEASED: 'Suspended interest paid, earned',
   REPAYMENT: 'Repayment', PROVISION: 'Provision', WRITE_OFF: 'Written off' };
 
 export const SECTORS: Record<string, string> = { AGRICULTURE: 'Agriculture', MINING: 'Mining and quarrying', MANUFACTURING: 'Manufacturing',
@@ -267,6 +268,7 @@ export class LoansPage implements OnInit {
             <dt>To settle today</dt><dd>{{ fmt(l.payoff) }} RWF</dd>
             <dt>Days past due</dt><dd>{{ l.days_past_due }} · {{ l.class_name }}</dd>
             <dt>Provision</dt><dd>{{ fmt(l.provision) }} RWF</dd>
+            @if (l.suspended !== '0' && l.suspended !== '0.00') { <dt>Interest in suspense</dt><dd>{{ fmt(l.suspended) }} RWF <span class="muted small">(not income until paid)</span></dd> }
           </dl>
           @if (l.status === 'ACTIVE' && session.can('loan.repay')) {
             <form class="row" style="margin-top:12px" (ngSubmit)="repay()">

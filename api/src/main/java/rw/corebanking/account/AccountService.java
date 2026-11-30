@@ -101,6 +101,12 @@ public class AccountService {
             }
             funding = ownAccount(in.fundingAccountId(), in.customerId(), "funding_account_id");
             payout = in.payoutAccountId() == null ? funding : ownAccount(in.payoutAccountId(), in.customerId(), "payout_account_id");
+            for (UUID x : List.of(funding, payout)) {
+                String ccy = jdbc.queryForObject("SELECT currency FROM accounts WHERE id = :id", Map.of("id", x), String.class).trim();
+                if (!ccy.equals(((String) p.get("currency")).trim())) {
+                    throw ApiException.invalid("deposit_currency_mismatch", x.equals(funding) ? "funding_account_id" : "payout_account_id");
+                }
+            }
             instruction = in.maturityInstruction() == null ? "PAY_OUT" : in.maturityInstruction().trim().toUpperCase(Locale.ROOT);
             if (!instruction.equals("PAY_OUT") && !instruction.equals("ROLL_OVER")) {
                 throw ApiException.invalid("invalid", "maturity_instruction");
@@ -259,8 +265,7 @@ public class AccountService {
         }
         BigDecimal fees = BigDecimal.ZERO;
         for (Map<String, Object> c : charges(from, "TRANSFER_OUT")) {
-            fees = fees.add(ProductService.fee((BigDecimal) c.get("flat_amount"), (BigDecimal) c.get("percent"),
-                    (BigDecimal) c.get("min_amount"), (BigDecimal) c.get("max_amount"), amount));
+            fees = fees.add(ProductService.feeIn(rates, ((String) a.get("currency")).trim(), c, amount, closing));
         }
         if (ledger.available(from).compareTo(amount.add(fees)) < 0) {
             return new Tried("insufficient_funds", null);
@@ -277,12 +282,12 @@ public class AccountService {
         List<Leg> legs = new ArrayList<>(List.of(Leg.debit(from, amount, narrative + " to " + format(number(to))),
                 Leg.credit(to, amount, narrative + " from " + format(number(from)))));
         List<GlLeg> gl = new ArrayList<>();
+        String currency = jdbc.queryForObject("SELECT currency FROM accounts WHERE id = :id", Map.of("id", from), String.class).trim();
         for (Map<String, Object> c : charges(from, "TRANSFER_OUT")) {
-            BigDecimal fee = ProductService.fee((BigDecimal) c.get("flat_amount"), (BigDecimal) c.get("percent"),
-                    (BigDecimal) c.get("min_amount"), (BigDecimal) c.get("max_amount"), amount);
+            BigDecimal fee = ProductService.feeIn(rates, currency, c, amount, closing);
             if (fee.signum() > 0) {
                 legs.add(Leg.debit(from, fee, c.get("name") + " (" + c.get("code") + ")"));
-                gl.add(new GlLeg((UUID) c.get("income_gl_id"), null, fee, c.get("name") + " on " + format(number(from))));
+                gl.add(new GlLeg((UUID) c.get("income_gl_id"), null, rates.toBase(currency, fee, closing), c.get("name") + " on " + format(number(from))));
             }
         }
         Map<String, Object> branch = one("SELECT branch_id FROM accounts WHERE id = :id", from);
@@ -593,7 +598,7 @@ public class AccountService {
             throw ApiException.invalid("required", field);
         }
         List<Map<String, Object>> found = jdbc.queryForList(
-                "SELECT a.customer_id, a.status, p.line FROM accounts a JOIN products p ON p.id = a.product_id WHERE a.id = :id", Map.of("id", account));
+                "SELECT a.customer_id, a.status, a.currency, p.line FROM accounts a JOIN products p ON p.id = a.product_id WHERE a.id = :id", Map.of("id", account));
         if (found.isEmpty() || !customer.equals(found.get(0).get("customer_id"))) {
             throw ApiException.invalid("not_customers_account", field);
         }
