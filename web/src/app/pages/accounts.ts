@@ -2,7 +2,7 @@ import { Component, OnInit, computed, inject, input, signal } from '@angular/cor
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { Observable } from 'rxjs';
-import { Account, AccountRow, Api, FxQuote, Product, StandingOrder, Statement, problem } from '../core/api';
+import { Account, AccountRow, Api, ChequeInfo, FxQuote, Product, StandingOrder, Statement, problem } from '../core/api';
 import { Session } from '../core/session';
 import { amount, message } from '../core/text';
 
@@ -307,6 +307,26 @@ type Panel = 'transfer' | 'hold' | 'restriction' | 'close' | 'reactivate' | 'ord
           }</tbody></table></div>
       }
 
+      @if (a.line === 'CURRENT') {
+        <h2>Cheques</h2>
+        <div class="row" style="margin-bottom:8px">
+          @if (canService() && a.status === 'ACTIVE') {
+            <button class="btn ghost small" type="button" (click)="issueBook()">Issue a book of 25</button>
+            <button class="btn ghost small" type="button" (click)="stopCheque()">Stop a cheque</button>
+            <button class="btn ghost small" type="button" (click)="liftCheque()">Lift a stop</button>
+          }
+          @for (b of chequeInfo()?.books ?? []; track b.id) { <span class="small muted">Book {{ b.first_number }}–{{ b.last_number }} ({{ b.unused }} unused)</span> }
+        </div>
+        @if (chequeInfo()?.cheques?.length) {
+          <div class="table-wrap" style="margin-bottom:16px"><table>
+            <thead><tr><th>Cheque</th><th>Status</th><th>Day</th><th class="num">Amount</th><th>Paid into</th><th>Entry</th><th>Note</th></tr></thead>
+            <tbody>@for (q of chequeInfo()!.cheques; track q.number) {
+              <tr><td class="ref">{{ q.number }}</td><td>{{ q.status }}</td><td class="nowrap">{{ q.presented_on ?? '' }}</td><td class="num">{{ fmt(q.amount) }}</td>
+                <td class="ref small">{{ num(q.payee_account) }}</td><td class="ref small">{{ q.ref ?? '' }}</td><td class="small">{{ q.reason ?? '' }}</td></tr>
+            }</tbody></table></div>
+        }
+      }
+
       @if (a.holds.length) {
         <h2>Holds</h2>
         <div class="table-wrap" style="margin-bottom:16px"><table>
@@ -354,6 +374,7 @@ export class AccountPage implements OnInit {
   readonly others = signal<AccountRow[]>([]);
   readonly orders = signal<StandingOrder[]>([]);
   readonly fxQuote = signal<FxQuote | null>(null);
+  readonly chequeInfo = signal<ChequeInfo | null>(null);
   readonly panel = signal<Panel>(null);
   readonly error = signal<string | null>(null);
   readonly notice = signal<string | null>(null);
@@ -394,6 +415,7 @@ export class AccountPage implements OnInit {
       next: (a) => {
         this.acct.set(a);
         this.api.standingOrders(a.id).subscribe((o) => this.orders.set(o));
+        if (a.line === 'CURRENT') this.api.cheques(a.id).subscribe((c) => this.chequeInfo.set(c));
         this.api.accounts({ customer: a.customer_id }).subscribe((o) => this.others.set(o.filter((x) => x.id !== a.id && x.status === 'ACTIVE' && x.line !== 'FIXED_DEPOSIT')));
       },
       error: (e) => this.error.set(message(problem(e).code)),
@@ -452,6 +474,26 @@ export class AccountPage implements OnInit {
 
   act(action: 'reactivate' | 'close', body: Record<string, unknown>): void {
     this.run(this.api.accountAction(this.id(), action, body), () => 'Sent for approval.');
+  }
+
+  issueBook(): void {
+    this.run(this.api.issueChequeBook(this.id(), 25), (r) => `Cheque book issued: ${r.first_number} to ${r.last_number}.`);
+  }
+
+  stopCheque(): void {
+    const range = prompt('Cheque number to stop (or a range, e.g. 100010-100012)?');
+    if (!range) return;
+    const [from, to] = range.split('-').map((x) => Number(x.replace(/\D/g, '')));
+    const reason = prompt('Why (lost, stolen, disputed)?');
+    if (!reason || !reason.trim()) return;
+    this.run(this.api.stopCheques(this.id(), from, to || null, reason.trim()), (r) => `${r.stopped} cheque(s) stopped.`);
+  }
+
+  liftCheque(): void {
+    const n = Number((prompt('Cheque number whose stop is lifted?') ?? '').replace(/\D/g, ''));
+    const reason = n ? prompt('Why lift the stop?') : null;
+    if (!n || !reason || !reason.trim()) return;
+    this.run(this.api.liftStop(this.id(), n, reason.trim()), () => 'Sent to a branch manager for approval.');
   }
 
   quote(): void {

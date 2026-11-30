@@ -208,7 +208,10 @@ public class LoanService {
 
     // ---- applying and approving ----------------------------------------------------------------------------------
 
-    public record ApplyIn(UUID customerId, String productCode, UUID accountId, BigDecimal amount, Integer termMonths, String purpose) {}
+    public record ApplyIn(UUID customerId, String productCode, UUID accountId, BigDecimal amount, Integer termMonths, String purpose, String sector) {}
+
+    public static final List<String> SECTORS = List.of("AGRICULTURE", "MINING", "MANUFACTURING", "ENERGY_WATER", "CONSTRUCTION", "TRADE", "HOTELS",
+            "TRANSPORT", "FINANCIAL", "REAL_ESTATE", "PUBLIC", "PERSONAL", "OTHER");
 
     public record PreviewIn(String productCode, BigDecimal amount, Integer termMonths) {}
 
@@ -263,19 +266,23 @@ public class LoanService {
         if (purpose.isEmpty() || purpose.length() > 200) {
             throw ApiException.invalid("required", "purpose");
         }
+        String sector = in.sector() == null || in.sector().isBlank() ? "OTHER" : in.sector().trim().toUpperCase(Locale.ROOT);
+        if (!SECTORS.contains(sector)) {
+            throw ApiException.invalid("invalid", "sector");
+        }
         exposure.check(in.customerId(), amount);
         UUID id = UUID.randomUUID();
         String number = "LN" + jdbc.queryForObject("SELECT nextval('loan_number_seq')", Map.of(), Long.class);
         BigDecimal fee = fee(p, amount);
         jdbc.update("""
                 INSERT INTO loans (id, number, customer_id, product_id, branch_id, account_id, principal, interest_rate, term_months, method,
-                    grace_months, fee, purpose, status, created_by)
-                VALUES (:id, :number, :customer, :product, :branch, :account, :principal, :rate, :term, :method, :grace, :fee, :purpose, 'APPLIED', :by)
+                    grace_months, fee, purpose, status, created_by, sector)
+                VALUES (:id, :number, :customer, :product, :branch, :account, :principal, :rate, :term, :method, :grace, :fee, :purpose, 'APPLIED', :by, :sector)
                 """, new MapSqlParameterSource().addValue("id", id).addValue("number", number).addValue("customer", in.customerId())
                 .addValue("product", p.get("id")).addValue("branch", c.get("branch_id")).addValue("account", in.accountId())
                 .addValue("principal", amount).addValue("rate", p.get("interest_rate")).addValue("term", term)
                 .addValue("method", p.get("method")).addValue("grace", p.get("grace_months")).addValue("fee", fee)
-                .addValue("purpose", purpose).addValue("by", maker.id()));
+                .addValue("purpose", purpose).addValue("by", maker.id()).addValue("sector", sector));
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("loan_id", id.toString());
         payload.put("number", number);

@@ -11,6 +11,10 @@ const METHODS: Record<string, string> = { ANNUITY: 'Equal instalments (annuity)'
 const EVENTS: Record<string, string> = { DISBURSEMENT: 'Disbursed', FEE: 'Arrangement fee taken', FEE_EARNED: 'Fee earned', INTEREST_DUE: 'Interest due',
   REPAYMENT: 'Repayment', PROVISION: 'Provision', WRITE_OFF: 'Written off' };
 
+export const SECTORS: Record<string, string> = { AGRICULTURE: 'Agriculture', MINING: 'Mining and quarrying', MANUFACTURING: 'Manufacturing',
+  ENERGY_WATER: 'Energy and water', CONSTRUCTION: 'Construction', TRADE: 'Trade (commerce)', HOTELS: 'Hotels and restaurants', TRANSPORT: 'Transport and communication',
+  FINANCIAL: 'Financial services', REAL_ESTATE: 'Real estate', PUBLIC: 'Public administration', PERSONAL: 'Personal and household', OTHER: 'Other' };
+
 function errorText(e: unknown): string {
   const p = problem(e);
   const m = message(p.code);
@@ -56,6 +60,7 @@ const clean = (v: string | number | null | undefined) => String(v ?? '').replace
             <option value="">—</option>@for (p of activeProducts(); track p.id) { <option [value]="p.code">{{ p.code }} · {{ p.name }} · {{ p.interest_rate }}%</option> }</select></label>
           <label>Amount (RWF)<input name="amt" class="num" [(ngModel)]="amt" inputmode="decimal" required></label>
           <label>Term (months)<input name="term" class="num" [(ngModel)]="term" inputmode="numeric" required></label>
+          <label>Economic sector<select name="sector" [(ngModel)]="sector">@for (x of sectors; track x[0]) { <option [value]="x[0]">{{ x[1] }}</option> }</select></label>
           <label class="wide-2">Purpose<input name="purpose" [(ngModel)]="purpose" maxlength="200" required></label>
           <div class="wide actions">
             <button class="btn ghost" type="button" (click)="preview()" [disabled]="busy() || !productCode">Show the schedule</button>
@@ -157,6 +162,8 @@ export class LoansPage implements OnInit {
   amt = '';
   term = '12';
   purpose = '';
+  sector = 'PERSONAL';
+  readonly sectors = Object.entries(SECTORS);
   np: Record<string, string> = { code: '', name: '', method: 'ANNUITY', interest_rate: '', fee_percent: '0', min_amount: '', max_amount: '',
     min_term: '1', max_term: '60', grace_months: '0' };
 
@@ -197,7 +204,7 @@ export class LoansPage implements OnInit {
 
   apply(): void {
     this.run(this.api.applyLoan({ customer_id: this.customerId || null, account_id: this.accountId || null, product_code: this.productCode,
-      amount: clean(this.amt), term_months: Number(clean(this.term)), purpose: this.purpose }), (r) => {
+      amount: clean(this.amt), term_months: Number(clean(this.term)), purpose: this.purpose, sector: this.sector }), (r) => {
       this.amt = '';
       this.purpose = '';
       this.schedule.set(null);

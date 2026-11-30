@@ -167,6 +167,17 @@ const MESSAGES: Record<string, string> = {
   str_reference_required: 'Give the FIU\'s reference for the suspicious transaction report.',
   alert_not_open: 'This alert has already been decided.',
   unknown_rule: 'Unknown rule.',
+  cheques_on_current_accounts: 'Cheque books are for current accounts.',
+  no_unused_cheques: 'None of these cheques is unused.',
+  cheque_not_stopped: 'This cheque is not stopped.',
+  cheque_stopped: 'Payment of this cheque has been stopped.',
+  cheque_already_paid: 'This cheque has already been paid.',
+  cheque_waiting_approval: 'This cheque is waiting for a branch manager.',
+  cheque_returned_before: 'This cheque was returned unpaid before.',
+  cheque_not_presented: 'This cheque is no longer waiting for approval.',
+  unknown_cheque: 'No such cheque on this account.',
+  not_authorised: 'Not authorised by the branch manager.',
+  beneficiary_not_active: 'The account to be paid is not active.',
   unknown: 'Something went wrong. Try again.',
 };
 
