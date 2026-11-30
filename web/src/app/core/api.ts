@@ -270,6 +270,33 @@ export class Api {
     return this.http.post<{ id: string; number: string; approval_id: string }>('/api/loans', p);
   }
   repayLoan(id: string, amount: string): Observable<{ ref: string }> { return this.http.post<{ ref: string }>(`/api/loans/${id}/repayments`, { amount }); }
+  addCollateral(id: string, c: Record<string, unknown>): Observable<{ id: string }> {
+    return this.http.post<{ id: string }>(`/api/loans/${id}/collateral`, c);
+  }
+  releaseCollateral(id: string, item: string, reason: string): Observable<{ approval_id: string }> {
+    return this.http.post<{ approval_id: string }>(`/api/loans/${id}/collateral/${item}/release`, { reason });
+  }
+  restructureLoan(id: string, r: Record<string, unknown>): Observable<{ approval_id: string }> {
+    return this.http.post<{ approval_id: string }>(`/api/loans/${id}/restructure`, r);
+  }
+  watchlist(q = ''): Observable<WatchEntry[]> {
+    return this.http.get<WatchEntry[]>('/api/watchlist', { params: q ? { q } : {} });
+  }
+  watchlistMatches(): Observable<WatchMatch[]> {
+    return this.http.get<WatchMatch[]>('/api/watchlist/matches');
+  }
+  addToWatchlist(e: Record<string, unknown>): Observable<{ id: string; matches: number }> {
+    return this.http.post<{ id: string; matches: number }>('/api/watchlist', e);
+  }
+  importWatchlist(e: Record<string, unknown>): Observable<{ added: number; matches: number }> {
+    return this.http.post<{ added: number; matches: number }>('/api/watchlist/import', e);
+  }
+  removeFromWatchlist(id: string, reason: string): Observable<{ approval_id: string }> {
+    return this.http.post<{ approval_id: string }>(`/api/watchlist/${id}/remove`, { reason });
+  }
+  screenWatchlist(): Observable<{ matches: number }> {
+    return this.http.post<{ matches: number }>('/api/watchlist/screen', {});
+  }
   writeOffLoan(id: string, reason: string): Observable<{ approval_id: string }> {
     return this.http.post<{ approval_id: string }>(`/api/loans/${id}/write-off`, { reason });
   }
@@ -378,7 +405,20 @@ export interface Instalment {
 export interface Loan extends LoanRow {
   customer_id: string; account_id: string; account_number: string; product_name: string; class_name: string; method: string; grace_months: number;
   fee: string; deferred_fee: string; purpose: string; closed_on: string | null; due_now: string; payoff: string; suspended: string; schedule: Instalment[];
+  restructured: boolean; restructured_on: string | null; restructure_count: number;
+  collateral: CollateralItem[]; collateral_value: string; cover_percent: string | null;
   events: { kind: string; amount: string; note: string | null; created_at: string; ref: string; business_date: string }[];
+}
+export interface CollateralItem {
+  id: string; kind: string; description: string; value: string; valued_on: string | null; reference: string | null; status: string;
+  guarantor_customer: string | null; guarantor_number: string | null; guarantor_name: string | null; account_number: string | null;
+}
+export interface WatchEntry {
+  id: string; name: string; aliases: string | null; kind: string; source: string; reference: string | null; active: boolean; created_at: string; hits: number;
+}
+export interface WatchMatch {
+  first_seen: string; customer_id: string; customer_number: string; customer: string; customer_status: string; entry: string; kind: string;
+  source: string; reference: string | null; alert: string | null; alert_status: string | null;
 }
 export interface Portfolio {
   classes: (LoanClass & { loans: number; outstanding: string; provision: string })[];

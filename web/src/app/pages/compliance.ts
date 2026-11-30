@@ -2,11 +2,11 @@ import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { Observable } from 'rxjs';
-import { AmlAlert, AmlRule, Api, KycDue, problem } from '../core/api';
+import { AmlAlert, AmlRule, Api, KycDue, WatchEntry, WatchMatch, problem } from '../core/api';
 import { Session } from '../core/session';
 import { amount, message } from '../core/text';
 
-type Tab = 'alerts' | 'kyc' | 'rules' | 'cash';
+type Tab = 'alerts' | 'kyc' | 'watch' | 'rules' | 'cash';
 
 /** Compliance: AML alerts from close of business, the KYC review queue, the monitoring rules and the cash transaction report. */
 @Component({
@@ -20,6 +20,7 @@ type Tab = 'alerts' | 'kyc' | 'rules' | 'cash';
     <div class="seg" role="tablist">
       <button type="button" [class.on]="tab() === 'alerts'" (click)="show('alerts')">Alerts</button>
       <button type="button" [class.on]="tab() === 'kyc'" (click)="show('kyc')">KYC reviews</button>
+      <button type="button" [class.on]="tab() === 'watch'" (click)="show('watch')">Watch list</button>
       <button type="button" [class.on]="tab() === 'rules'" (click)="show('rules')">Rules</button>
       <button type="button" [class.on]="tab() === 'cash'" (click)="show('cash')">Cash transaction report</button>
     </div>
@@ -65,6 +66,52 @@ type Tab = 'alerts' | 'kyc' | 'rules' | 'cash';
             <td class="nowrap">{{ k.last_kyc_review ?? '—' }}</td><td class="num">{{ k.open_alerts }}</td>
             <td>@if (session.can('kyc.review')) { <button class="btn ghost small" type="button" (click)="review(k.id)">Record review</button> }</td></tr>
         } @empty { <tr><td colspan="7" class="muted">No reviews due.</td></tr> }</tbody></table></div>
+    }
+
+    @if (tab() === 'watch') {
+      <p class="muted small" style="margin:12px 0">Sanctions, PEP and internal names. Customers and their beneficial owners are screened when opened or changed,
+        when entries are added, and every night. A match raises a "Watch list match" alert. Names match whatever the order, accents or punctuation.</p>
+      <h2>Matches</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Since</th><th>Customer</th><th>Entry</th><th>List</th><th>Alert</th></tr></thead>
+        <tbody>@for (m of matches(); track m.customer_id + m.entry) {
+          <tr><td class="nowrap">{{ m.first_seen }}</td><td><a [routerLink]="['/customers', m.customer_id]">{{ m.customer }}</a> <span class="muted small">{{ m.customer_number }} · {{ m.customer_status }}</span></td>
+            <td>{{ m.entry }}</td><td class="small">{{ listName(m.kind) }} · {{ m.source }}{{ m.reference ? ' · ' + m.reference : '' }}</td>
+            <td class="ref small">{{ m.alert ?? '' }} <span class="muted">{{ m.alert_status ?? '' }}</span></td></tr>
+        } @empty { <tr><td colspan="5" class="muted">No matches.</td></tr> }</tbody></table></div>
+      <h2>Entries</h2>
+      <form class="row" (ngSubmit)="loadWatch()" style="margin:8px 0">
+        <label>Name<input name="wq" [(ngModel)]="watchQ"></label>
+        <button class="btn ghost" type="submit" style="align-self:flex-end">Find</button>
+        @if (session.can('watchlist.manage')) { <button class="btn ghost" type="button" style="align-self:flex-end" (click)="screen()" [disabled]="busy()">Screen every customer now</button> }
+      </form>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Name</th><th>Other names</th><th>List</th><th>Source</th><th class="num">Matches</th><th></th></tr></thead>
+        <tbody>@for (w of entries(); track w.id) {
+          <tr [class.muted]="!w.active"><td><b>{{ w.name }}</b>@if (!w.active) { <span class="tag">removed</span> }</td><td class="small">{{ w.aliases ?? '' }}</td>
+            <td>{{ listName(w.kind) }}</td><td class="small">{{ w.source }}{{ w.reference ? ' · ' + w.reference : '' }}</td><td class="num">{{ w.hits }}</td>
+            <td>@if (w.active && session.can('watchlist.manage')) { <button class="btn ghost small" type="button" (click)="removeEntry(w)">Ask to remove</button> }</td></tr>
+        } @empty { <tr><td colspan="6" class="muted">The watch list is empty.</td></tr> }</tbody></table></div>
+      @if (session.can('watchlist.manage')) {
+        <div class="cols" style="margin-top:12px">
+          <form class="sheet grid" (ngSubmit)="addEntry()">
+            <h2 class="wide">Add a name</h2>
+            <label class="wide">Name<input name="wn" [(ngModel)]="we.name" maxlength="200" required></label>
+            <label class="wide">Other names (separate with ;)<input name="wa" [(ngModel)]="we.aliases" maxlength="1000"></label>
+            <label>List<select name="wk" [(ngModel)]="we.kind">@for (k of lists; track k[0]) { <option [value]="k[0]">{{ k[1] }}</option> }</select></label>
+            <label>Source<input name="ws" [(ngModel)]="we.source" maxlength="100" required placeholder="UN Security Council"></label>
+            <label>Reference<input name="wr" [(ngModel)]="we.reference" maxlength="100"></label>
+            <div class="wide actions"><button class="btn" type="submit" [disabled]="busy()">Add and screen</button></div>
+          </form>
+          <form class="sheet grid" (ngSubmit)="importList()">
+            <h2 class="wide">Paste a list</h2>
+            <label>List<select name="ik" [(ngModel)]="imp.kind">@for (k of lists; track k[0]) { <option [value]="k[0]">{{ k[1] }}</option> }</select></label>
+            <label>Source<input name="is" [(ngModel)]="imp.source" maxlength="100" required></label>
+            <label class="wide">One name per line; other names after ;<textarea name="it" rows="8" [(ngModel)]="imp.text" required></textarea></label>
+            <div class="wide actions"><button class="btn" type="submit" [disabled]="busy()">Add all and screen</button></div>
+          </form>
+        </div>
+      }
     }
 
     @if (tab() === 'rules') {
@@ -113,6 +160,47 @@ export class CompliancePage implements OnInit {
   strRef = '';
   cashFrom = '';
   cashTo = '';
+  readonly entries = signal<WatchEntry[]>([]);
+  readonly matches = signal<WatchMatch[]>([]);
+  readonly lists = [['SANCTIONS', 'Sanctions'], ['PEP', 'Politically exposed'], ['INTERNAL', 'Internal']];
+  watchQ = '';
+  we: Record<string, string> = { name: '', aliases: '', kind: 'SANCTIONS', source: '', reference: '' };
+  imp: Record<string, string> = { kind: 'SANCTIONS', source: '', text: '' };
+
+  listName(k: string): string {
+    return this.lists.find((x) => x[0] === k)?.[1] ?? k;
+  }
+
+  loadWatch(): void {
+    this.api.watchlist(this.watchQ.trim()).subscribe((w) => this.entries.set(w));
+    this.api.watchlistMatches().subscribe((m) => this.matches.set(m));
+  }
+
+  addEntry(): void {
+    this.run(this.api.addToWatchlist({ ...this.we, aliases: this.we['aliases'] || null, reference: this.we['reference'] || null }), (r) => {
+      this.we = { name: '', aliases: '', kind: this.we['kind'], source: this.we['source'], reference: '' };
+      this.loadWatch();
+      return `Added. ${r.matches} new match${r.matches === 1 ? '' : 'es'} among customers.`;
+    });
+  }
+
+  importList(): void {
+    this.run(this.api.importWatchlist(this.imp), (r) => {
+      this.imp = { ...this.imp, text: '' };
+      this.loadWatch();
+      return `${r.added} names added. ${r.matches} new match${r.matches === 1 ? '' : 'es'} among customers.`;
+    });
+  }
+
+  screen(): void {
+    this.run(this.api.screenWatchlist(), (r) => { this.loadWatch(); return `${r.matches} new match${r.matches === 1 ? '' : 'es'}.`; });
+  }
+
+  removeEntry(w: WatchEntry): void {
+    const reason = prompt(`Why take ${w.name} off the watch list?`);
+    if (!reason || !reason.trim()) return;
+    this.run(this.api.removeFromWatchlist(w.id, reason.trim()), () => 'Sent to another compliance officer for approval.');
+  }
 
   ngOnInit(): void {
     this.loadAlerts();
@@ -121,6 +209,7 @@ export class CompliancePage implements OnInit {
   show(t: Tab): void {
     this.tab.set(t);
     if (t === 'kyc') this.api.kycQueue().subscribe((k) => this.kyc.set(k));
+    if (t === 'watch') this.loadWatch();
     if (t === 'rules') this.api.amlRules().subscribe((r) => this.rules.set(r));
     if (t === 'cash') this.loadCash();
   }

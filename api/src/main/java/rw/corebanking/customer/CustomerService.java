@@ -45,9 +45,11 @@ public class CustomerService {
     private final BusinessDateService days;
     private final AuditService audit;
     private final ObjectMapper json;
+    private final rw.corebanking.aml.Watchlist watchlist;
 
     public CustomerService(NamedParameterJdbcTemplate jdbc, ApprovalService approvals, BusinessDateService days,
-                           AuditService audit, ObjectMapper json) {
+                           AuditService audit, ObjectMapper json, rw.corebanking.aml.Watchlist watchlist) {
+        this.watchlist = watchlist;
         this.jdbc = jdbc;
         this.approvals = approvals;
         this.days = days;
@@ -262,7 +264,11 @@ public class CustomerService {
         payload.put("type", in.type());
         payload.put("risk_rating", v.risk().level());
         payload.put("risk_reasons", v.risk().reasons());
-        String summary = "New customer: " + v.displayName() + " (" + number + ") · " + v.risk().level().toLowerCase(Locale.ROOT) + " risk";
+        // Screened before anyone approves: a match is on the request and raises an AML alert.
+        List<Map<String, Object>> matches = watchlist.screen(id);
+        payload.put("watchlist_matches", matches);
+        String summary = (matches.isEmpty() ? "" : "WATCH LIST MATCH · ") + "New customer: " + v.displayName() + " (" + number + ") · "
+                + v.risk().level().toLowerCase(Locale.ROOT) + " risk";
         UUID approval = approvals.create(KIND, cut(summary), payload, maker);
         return new Opened(id, number, "PENDING", v.risk().level(), approval);
     }
@@ -353,6 +359,7 @@ public class CustomerService {
         details.put("changes", changes);
         details.put("risk_rating", v.risk().level());
         audit.record("customer.changed", "customer", id, details);
+        watchlist.screen(id);
         return (String) current.get("number");
     }
 

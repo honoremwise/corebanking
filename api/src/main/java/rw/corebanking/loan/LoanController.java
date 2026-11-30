@@ -20,9 +20,11 @@ import rw.corebanking.security.CurrentStaff;
 public class LoanController {
 
     private final LoanService loans;
+    private final Collateral collateral;
 
-    public LoanController(LoanService loans) {
+    public LoanController(LoanService loans, Collateral collateral) {
         this.loans = loans;
+        this.collateral = collateral;
     }
 
     public record RepayIn(BigDecimal amount) {}
@@ -113,5 +115,26 @@ public class LoanController {
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> writeOff(@PathVariable UUID id, @RequestBody ReasonIn in) {
         return Map.of("approval_id", loans.requestWriteOff(id, in.reason(), CurrentStaff.get()));
+    }
+
+    @PostMapping("/api/loans/{id}/collateral")
+    @PreAuthorize("hasAuthority('loan.collateral')")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Map<String, Object> addCollateral(@PathVariable UUID id, @RequestBody Collateral.In in) {
+        return collateral.add(id, in, CurrentStaff.get());
+    }
+
+    @PostMapping("/api/loans/{id}/collateral/{item}/release")
+    @PreAuthorize("hasAuthority('loan.collateral')")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Map<String, Object> releaseCollateral(@PathVariable UUID id, @PathVariable UUID item, @RequestBody ReasonIn in) {
+        return Map.of("approval_id", collateral.requestRelease(id, item, in.reason(), CurrentStaff.get()));
+    }
+
+    @PostMapping("/api/loans/{id}/restructure")
+    @PreAuthorize("hasAuthority('loan.restructure')")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Map<String, Object> restructure(@PathVariable UUID id, @RequestBody LoanService.RestructureIn in) {
+        return Map.of("approval_id", loans.requestRestructure(id, in, CurrentStaff.get()));
     }
 }

@@ -85,6 +85,8 @@ public final class Permission {
             d("loan.apply", "Credit", "Apply for loans", Kind.ACT, CREDIT_OFFICER),
             d("loan.repay", "Credit", "Take loan repayments", Kind.ACT, CREDIT_OFFICER, CUSTOMER_SERVICE, TELLER, HEAD_TELLER, BRANCH_MANAGER),
             d("loan.write_off", "Credit", "Ask to write off loans", Kind.ACT, CREDIT_MANAGER),
+            d("loan.collateral", "Credit", "Record loan collateral and guarantors, ask to release them", Kind.ACT, CREDIT_OFFICER),
+            d("loan.restructure", "Credit", "Ask to restructure loans", Kind.ACT, CREDIT_OFFICER),
             d("loan.product.manage", "Credit", "Set up loan products", Kind.ACT, FINANCE),
             d("loan.classes.change", "Credit", "Change loan classes and provision rates", Kind.ACT, FINANCE),
 
@@ -114,6 +116,7 @@ public final class Permission {
             d("aml.view", "Compliance", "See AML rules, alerts and the cash report", Kind.VIEW, COMPLIANCE, AUDITOR),
             d("aml.rules.change", "Compliance", "Ask to change AML rules", Kind.ACT, COMPLIANCE),
             d("aml.decide", "Compliance", "Decide AML alerts", Kind.ACT, COMPLIANCE),
+            d("watchlist.manage", "Compliance", "Keep the watch list and screen customers against it", Kind.ACT, COMPLIANCE),
             d("kyc.queue.view", "Compliance", "See KYC reviews due", Kind.VIEW, COMPLIANCE, AUDITOR, CUSTOMER_SERVICE, BRANCH_MANAGER),
             d("kyc.review", "Compliance", "Record KYC reviews", Kind.ACT, COMPLIANCE),
 

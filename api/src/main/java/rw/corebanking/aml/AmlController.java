@@ -29,10 +29,94 @@ public class AmlController {
 
     private final AmlService aml;
     private final BusinessDateService days;
+    private final Watchlist watchlist;
 
-    public AmlController(AmlService aml, BusinessDateService days) {
+    public AmlController(AmlService aml, BusinessDateService days, Watchlist watchlist) {
         this.aml = aml;
         this.days = days;
+        this.watchlist = watchlist;
+    }
+
+    public record ReasonIn(String reason) {}
+
+    @GetMapping("/api/watchlist")
+    @PreAuthorize("hasAuthority('aml.view')")
+    public List<Map<String, Object>> watchlist(@RequestParam(required = false) String q) {
+        return watchlist.entries(q);
+    }
+
+    @GetMapping("/api/watchlist/matches")
+    @PreAuthorize("hasAuthority('aml.view')")
+    public List<Map<String, Object>> watchlistMatches() {
+        return watchlist.hits();
+    }
+
+    @PostMapping("/api/watchlist")
+    @PreAuthorize("hasAuthority('watchlist.manage')")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Map<String, Object> addToWatchlist(@RequestBody Watchlist.EntryIn in) {
+        return watchlist.add(in, CurrentStaff.get());
+    }
+
+    @PostMapping("/api/watchlist/import")
+    @PreAuthorize("hasAuthority('watchlist.manage')")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Map<String, Object> importWatchlist(@RequestBody Watchlist.ImportIn in) {
+        return watchlist.importList(in, CurrentStaff.get());
+    }
+
+    @PostMapping("/api/watchlist/{id}/remove")
+    @PreAuthorize("hasAuthority('watchlist.manage')")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Map<String, Object> removeFromWatchlist(@PathVariable UUID id, @RequestBody ReasonIn in) {
+        return Map.of("approval_id", watchlist.requestRemove(id, in.reason(), CurrentStaff.get()));
+    }
+
+    @PostMapping("/api/watchlist/screen")
+    @PreAuthorize("hasAuthority('watchlist.manage')")
+    public Map<String, Object> screenNow() {
+        return Map.of("matches", watchlist.screenAll());
+    }
+
+    @Bean
+    public static ApprovalHandler watchlistRemoveApproval(ObjectProvider<Watchlist> s) {
+        return new ApprovalHandler() {
+            @Override
+            public String kind() {
+                return Watchlist.REMOVE_KIND;
+            }
+
+            @Override
+            public Role checkerRole() {
+                return Role.COMPLIANCE;
+            }
+
+            @Override
+            public String apply(JsonNode payload, UUID makerId, StaffPrincipal checker) {
+                return s.getObject().approveRemove(payload);
+            }
+        };
+    }
+
+    /** Every night: all customers against the whole watch list (names and owners change; entries are added). */
+    @Bean
+    public static EndOfDayJob watchlistScreeningJob(ObjectProvider<Watchlist> s) {
+        return new EndOfDayJob() {
+            @Override
+            public String name() {
+                return "Watch list screening";
+            }
+
+            @Override
+            public int order() {
+                return 96;
+            }
+
+            @Override
+            public String run(LocalDate closing, LocalDate next) {
+                return s.getObject().screenAll(closing) + " new watch list matches";
+            }
+        };
     }
 
     @GetMapping("/api/aml/rules")

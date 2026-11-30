@@ -186,6 +186,16 @@ const MESSAGES: Record<string, string> = {
   gl_locked: 'This product already has loans on its GLs: they cannot change.',
   unknown_gl: 'Unknown, closed or non-posting GL account.',
   wrong_gl_type_asset: 'Choose an asset GL.',
+  invalid_term: 'Choose a term between 1 and 360 months.',
+  unknown_kind: 'Choose a kind from the list.',
+  restructure_pending: 'This loan already has a restructuring waiting for approval.',
+  invalid_grace: 'The interest-only months must be fewer than the term.',
+  own_guarantee: 'A borrower cannot guarantee their own loan.',
+  lien_rwf_only: 'Only an RWF account can be held as security.',
+  lien_on_loan_account: 'The loan’s own account cannot be held as security.',
+  collateral_released: 'Already released.',
+  loan_not_open: 'The loan is closed.',
+  entry_removed: 'That name is already off the watch list.',
   unknown: 'Something went wrong. Try again.',
 };
 
