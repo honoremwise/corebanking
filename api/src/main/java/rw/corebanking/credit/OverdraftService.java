@@ -67,6 +67,9 @@ public class OverdraftService {
         if (!"CURRENT".equals(a.get("line"))) {
             throw ApiException.conflict("overdrafts_on_current_accounts");
         }
+        if (!"RWF".equals(((String) a.get("currency")).trim())) {
+            throw ApiException.conflict("rwf_accounts_only");
+        }
         if (in.limit() == null || in.limit().signum() < 0 || in.limit().compareTo(Money.MAX) > 0 || in.limit().stripTrailingZeros().scale() > 2) {
             throw ApiException.invalid("invalid_amount", "limit");
         }

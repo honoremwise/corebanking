@@ -248,10 +248,13 @@ public class LoanService {
             throw ApiException.invalid("required", "account_id");
         }
         List<Map<String, Object>> as = jdbc.queryForList("""
-                SELECT a.id, a.number, a.customer_id, a.status, p.line FROM accounts a JOIN products p ON p.id = a.product_id WHERE a.id = :id
+                SELECT a.id, a.number, a.customer_id, a.status, a.currency, p.line FROM accounts a JOIN products p ON p.id = a.product_id WHERE a.id = :id
                 """, Map.of("id", in.accountId()));
         if (as.isEmpty() || !in.customerId().equals(as.get(0).get("customer_id")) || "FIXED_DEPOSIT".equals(as.get(0).get("line"))) {
             throw ApiException.invalid("not_customers_account", "account_id");
+        }
+        if (!"RWF".equals(((String) as.get(0).get("currency")).trim())) {
+            throw ApiException.invalid("rwf_accounts_only", "account_id");
         }
         if (!"ACTIVE".equals(as.get(0).get("status"))) {
             throw ApiException.invalid("account_not_active", "account_id");

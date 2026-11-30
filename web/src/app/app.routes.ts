@@ -11,6 +11,7 @@ import { CustomerPage, CustomersPage, NewCustomerPage } from './pages/customers'
 import { HomePage } from './pages/home';
 import { LoanPage, LoansPage } from './pages/loans';
 import { OverdraftsPage } from './pages/overdrafts';
+import { CurrenciesPage } from './pages/currencies';
 import { ProductsPage } from './pages/products';
 import { ReportsPage } from './pages/reports';
 import { TellerPage } from './pages/teller';
@@ -39,6 +40,7 @@ export const routes: Routes = [
   { path: 'loans', component: LoansPage, canActivate: [signedIn, onlyFor(...ACCOUNT_READERS)] },
   { path: 'loans/:id', component: LoanPage, canActivate: [signedIn, onlyFor(...ACCOUNT_READERS)] },
   { path: 'overdrafts', component: OverdraftsPage, canActivate: [signedIn, onlyFor(...ACCOUNT_READERS)] },
+  { path: 'currencies', component: CurrenciesPage, canActivate: [signedIn] },
   { path: 'products', component: ProductsPage, canActivate: [signedIn] },
   { path: 'teller', component: TellerPage, canActivate: [signedIn, onlyFor('TELLER', 'HEAD_TELLER', 'BRANCH_MANAGER', 'AUDITOR')] },
   { path: 'reports', component: ReportsPage, canActivate: [signedIn, onlyFor('FINANCE', 'AUDITOR')] },

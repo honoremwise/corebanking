@@ -263,6 +263,26 @@ export class Api {
     return this.http.post<{ approval_id: string }>(`/api/loans/${id}/write-off`, { reason });
   }
 
+  // Currencies
+  currencies(): Observable<Currency[]> { return this.http.get<Currency[]>('/api/currencies'); }
+  rateHistory(code: string): Observable<RateRow[]> { return this.http.get<RateRow[]>(`/api/currencies/${code}/rates`); }
+  newRates(r: { effective_on: string | null; rates: { currency: string; buy: string; mid: string; sell: string }[] }): Observable<{ approval_id: string }> {
+    return this.http.post<{ approval_id: string }>('/api/exchange-rates', r);
+  }
+  fxQuote(from: string, to: string, amount: string): Observable<FxQuote> {
+    return this.http.get<FxQuote>('/api/fx/quote', { params: params({ from, to, amount }) });
+  }
+  exchange(e: Record<string, unknown>): Observable<{ ref?: string; approval_id?: string; credited?: string; rate?: string }> {
+    return this.http.post<{ ref?: string; approval_id?: string; credited?: string; rate?: string }>('/api/fx/exchange', e);
+  }
+
+  // Standing orders
+  standingOrders(account?: string): Observable<StandingOrder[]> { return this.http.get<StandingOrder[]>('/api/standing-orders', { params: params({ account }) }); }
+  newStandingOrder(o: Record<string, unknown>): Observable<{ id: string; approval_id: string }> {
+    return this.http.post<{ id: string; approval_id: string }>('/api/standing-orders', o);
+  }
+  cancelStandingOrder(id: string): Observable<unknown> { return this.http.post(`/api/standing-orders/${id}/cancel`, {}); }
+
   // Overdrafts and limits
   overdrafts(): Observable<OverdraftRow[]> { return this.http.get<OverdraftRow[]>('/api/overdrafts'); }
   requestOverdraft(account: string, body: Record<string, unknown>): Observable<{ approval_id: string }> {
@@ -319,6 +339,14 @@ export interface LoanPreview { fee: string; total_interest: string; schedule: { 
 export interface OverdraftRow {
   id: string; number: string; balance: string; overdraft_limit: string; overdraft_rate: string | null; overdraft_expiry: string | null;
   excess_since: string | null; accrued_debit_interest: string; drawn: string; excess: string; customer: string; customer_number: string; customer_id: string;
+}
+export interface Currency { code: string; name: string; active: boolean; buy: string | null; mid: string | null; sell: string | null; effective_on: string | null }
+export interface RateRow { effective_on: string; buy: string; mid: string; sell: string; entered_by: string; approved_by: string; created_at: string }
+export interface FxQuote { from_currency: string; to_currency: string; amount: string; credited: string; rate: string }
+export interface StandingOrder {
+  id: string; amount: string; frequency: string; start_date: string; end_date: string | null; next_date: string; narrative: string;
+  status: string; failed_since: string | null; runs: number; from_id: string; from_number: string; to_id: string; to_number: string;
+  customer: string; beneficiary: string; last_outcome: string | null;
 }
 export interface BankLimits { transfer_authorise_above: string; cash_authorise_above: string; single_obligor_limit: string }
 

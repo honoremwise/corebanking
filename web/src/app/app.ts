@@ -33,6 +33,7 @@ import { ROLE_NAMES } from './core/text';
             <a routerLink="/overdrafts" routerLinkActive="on">Overdrafts and limits</a>
           }
           <a routerLink="/products" routerLinkActive="on">Products and charges</a>
+          <a routerLink="/currencies" routerLinkActive="on">Currencies and rates</a>
           @if (session.has('TELLER', 'HEAD_TELLER', 'BRANCH_MANAGER', 'AUDITOR')) {
             <a routerLink="/teller" routerLinkActive="on">Teller and vault</a>
           }
