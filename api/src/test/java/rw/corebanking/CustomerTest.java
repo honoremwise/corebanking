@@ -151,7 +151,7 @@ class CustomerTest extends BaseTest {
         wrongYear.put("id_number", nationalId(1991));
         postAs(officer, "/api/customers", wrongYear).andExpect(jsonPath("$.code").value("national_id_birth_year"));
 
-        Map<String, Object> young = person(LocalDate.now().getYear() - 17);
+        Map<String, Object> young = person(days.current().date().getYear() - 17);   // the bank's processing date, which tests move
         postAs(officer, "/api/customers", young).andExpect(jsonPath("$.code").value("too_young"));
 
         Map<String, Object> pep = person(1970);
