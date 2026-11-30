@@ -150,7 +150,6 @@ const MESSAGES: Record<string, string> = {
   no_exchange_rate: 'No exchange rate is in force for this currency: finance enters one.',
   unknown_currency: 'Unknown or inactive currency.',
   buy_mid_sell_order: 'Buy must not exceed mid, and mid must not exceed sell.',
-  invalid_rate: 'Enter a rate above zero (up to six decimals).',
   same_currency: 'Both accounts are in the same currency: use a transfer.',
   use_currency_exchange: 'The accounts are in different currencies: use currency exchange.',
   amount_too_small: 'Too small to exchange.',
