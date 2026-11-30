@@ -117,8 +117,8 @@ public class OverdraftService {
     public List<Map<String, Object>> list() {
         return jdbc.queryForList("""
                 SELECT a.id, a.number, a.balance, a.overdraft_limit, a.overdraft_rate, a.overdraft_expiry, a.excess_since,
-                       round(a.accrued_debit_interest, 2) AS accrued_debit_interest, greatest(-a.balance, 0) AS drawn,
-                       greatest(-a.balance - a.overdraft_limit, 0) AS excess, c.display_name AS customer, c.number AS customer_number, c.id AS customer_id
+                       round(a.accrued_debit_interest, 2) AS accrued_debit_interest, greatest(-a.balance, 0)::numeric(20,2) AS drawn,
+                       greatest(-a.balance - a.overdraft_limit, 0)::numeric(20,2) AS excess, c.display_name AS customer, c.number AS customer_number, c.id AS customer_id
                 FROM accounts a JOIN customers c ON c.id = a.customer_id
                 WHERE a.overdraft_limit > 0 OR a.balance < 0 ORDER BY a.excess_since NULLS LAST, a.number
                 """, Map.of());
@@ -152,10 +152,10 @@ public class OverdraftService {
         return due.size();
     }
 
-    /** Limits whose expiry has come fall to 0. */
+    /** Limits whose last day has passed fall to 0 (a limit can be used up to and including its expiry date). */
     int expire(LocalDate day) {
         List<Map<String, Object>> ending = jdbc.queryForList(
-                "SELECT id, number FROM accounts WHERE overdraft_limit > 0 AND overdraft_expiry <= :d", Map.of("d", day));
+                "SELECT id, number FROM accounts WHERE overdraft_limit > 0 AND overdraft_expiry < :d", Map.of("d", day));
         for (Map<String, Object> a : ending) {
             jdbc.update("UPDATE accounts SET overdraft_limit = 0 WHERE id = :id", Map.of("id", a.get("id")));
             audit.record("overdraft.expired", "account", a.get("id").toString(), Map.of("number", a.get("number")));
