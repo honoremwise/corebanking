@@ -53,10 +53,12 @@ public class Commands {
     private final ApprovalService approvals;
     private final rw.corebanking.account.AccountService accountService;
     private final rw.corebanking.account.AccountLedger accountLedger;
+    private final rw.corebanking.loan.LoanService loans;
 
     public Commands(StaffService staffService, StaffRepository staff, NamedParameterJdbcTemplate jdbc, LedgerService ledger,
                     GlAccounts accounts, CustomerService customers, ApprovalService approvals,
-                    rw.corebanking.account.AccountService accountService, rw.corebanking.account.AccountLedger accountLedger) {
+                    rw.corebanking.account.AccountService accountService, rw.corebanking.account.AccountLedger accountLedger,
+                    rw.corebanking.loan.LoanService loans) {
         this.staffService = staffService;
         this.staff = staff;
         this.jdbc = jdbc;
@@ -66,6 +68,7 @@ public class Commands {
         this.approvals = approvals;
         this.accountService = accountService;
         this.accountLedger = accountLedger;
+        this.loans = loans;
     }
 
     public int run(String[] args) {
@@ -111,7 +114,9 @@ public class Commands {
             new Object[] {"compliance", "Patrick Mugisha (compliance, demo)", EnumSet.of(Role.COMPLIANCE)},
             new Object[] {"branch.manager", "Claude Habineza (branch manager, demo)", EnumSet.of(Role.BRANCH_MANAGER)},
             new Object[] {"head.teller", "Solange Uwimana (head teller, demo)", EnumSet.of(Role.HEAD_TELLER)},
-            new Object[] {"teller", "Kevin Ndayishimiye (teller, demo)", EnumSet.of(Role.TELLER)});
+            new Object[] {"teller", "Kevin Ndayishimiye (teller, demo)", EnumSet.of(Role.TELLER)},
+            new Object[] {"credit.officer", "Yvonne Umutoni (credit officer, demo)", EnumSet.of(Role.CREDIT_OFFICER)},
+            new Object[] {"credit.manager", "Olivier Niyonzima (credit manager, demo)", EnumSet.of(Role.CREDIT_MANAGER)});
 
     /** Made-up branches, staff and opening balances, for a demonstration. Run again, it adds what is missing. */
     @SuppressWarnings("unchecked")
@@ -157,6 +162,10 @@ public class Commands {
         int accounts = seedAccounts();
         if (accounts > 0) {
             System.out.println("Demo accounts: " + accounts + ", with opening deposits.");
+        }
+        int lent = seedLoans();
+        if (lent > 0) {
+            System.out.println("Demo loans: 3 loan products and " + lent + " loans (disbursed, collected at close of business).");
         }
         System.out.println("Demo bank ready.");
         return 0;
@@ -268,6 +277,48 @@ public class Commands {
                         List.of(new rw.corebanking.account.AccountLedger.GlLeg(bnr, amount, null, null)), true, null));
                 n++;
             }
+        }
+        return n;
+    }
+
+    /**
+     * Three loan products (as if approved by finance) and, for the first demo customers with a current account, loans
+     * applied for by credit.officer and approved (so disbursed) by credit.manager. Only when there are no loan products.
+     */
+    public int seedLoans() {
+        Optional<Staff> officer = staff.byUsername("credit.officer");
+        Optional<Staff> manager = staff.byUsername("credit.manager");
+        Integer existing = jdbc.queryForObject("SELECT count(*) FROM loan_products", Map.of(), Integer.class);
+        if (officer.isEmpty() || manager.isEmpty() || existing == null || existing > 0) {
+            return 0;
+        }
+        Object[][] products = {
+                {"SAL-LN", "Salary loan", "ANNUITY", "16", "100000", "30000000", 6, 60, 0, "2"},
+                {"BIZ-LN", "SME business loan", "DECLINING", "18", "500000", "200000000", 3, 36, 1, "1.5"},
+                {"AGRI-LN", "Seasonal agriculture loan", "FLAT", "14", "200000", "20000000", 6, 12, 3, "1"}};
+        for (Object[] p : products) {
+            jdbc.update("""
+                    INSERT INTO loan_products (id, code, name, method, interest_rate, min_amount, max_amount, min_term, max_term, grace_months, fee_percent)
+                    VALUES (:id, :code, :name, :method, :rate, :min, :max, :minTerm, :maxTerm, :grace, :fee)
+                    """, new MapSqlParameterSource().addValue("id", UUID.randomUUID()).addValue("code", p[0]).addValue("name", p[1])
+                    .addValue("method", p[2]).addValue("rate", new BigDecimal((String) p[3])).addValue("min", new BigDecimal((String) p[4]))
+                    .addValue("max", new BigDecimal((String) p[5])).addValue("minTerm", p[6]).addValue("maxTerm", p[7]).addValue("grace", p[8])
+                    .addValue("fee", new BigDecimal((String) p[9])));
+        }
+        List<Map<String, Object>> current = jdbc.queryForList("""
+                SELECT a.id, a.customer_id FROM accounts a JOIN products p ON p.id = a.product_id
+                WHERE p.code = 'CUR-STD' AND a.status = 'ACTIVE' ORDER BY a.number LIMIT 3
+                """, Map.of());
+        Object[][] demo = {{"SAL-LN", "3000000", 24, "Home improvement"}, {"BIZ-LN", "15000000", 12, "Stock for the shop"},
+                {"AGRI-LN", "1200000", 9, "Maize season inputs"}};
+        int n = 0;
+        for (int i = 0; i < current.size(); i++) {
+            Object[] d = demo[i];
+            Map<String, Object> applied = loans.apply(new rw.corebanking.loan.LoanService.ApplyIn((UUID) current.get(i).get("customer_id"),
+                    (String) d[0], (UUID) current.get(i).get("id"), new BigDecimal((String) d[1]), (Integer) d[2], (String) d[3]),
+                    officer.get().principal());
+            approvals.approve((UUID) applied.get("approval_id"), manager.get().principal());
+            n++;
         }
         return n;
     }
