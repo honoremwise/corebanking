@@ -245,6 +245,23 @@ export class Api {
     return this.http.post<{ approval_id: string }>(`/api/account-entries/${encodeURIComponent(ref)}/reverse`, { reason });
   }
 
+  // Loans
+  loanProducts(): Observable<LoanProduct[]> { return this.http.get<LoanProduct[]>('/api/loan-products'); }
+  newLoanProduct(p: Record<string, unknown>): Observable<{ approval_id: string }> { return this.http.post<{ approval_id: string }>('/api/loan-products', p); }
+  loanClasses(): Observable<LoanClass[]> { return this.http.get<LoanClass[]>('/api/loan-classes'); }
+  saveLoanClasses(c: LoanClass[]): Observable<{ approval_id: string }> { return this.http.put<{ approval_id: string }>('/api/loan-classes', c); }
+  loans(f: { customer?: string; status?: string; q?: string }): Observable<LoanRow[]> { return this.http.get<LoanRow[]>('/api/loans', { params: params(f) }); }
+  loan(id: string): Observable<Loan> { return this.http.get<Loan>(`/api/loans/${id}`); }
+  portfolio(): Observable<Portfolio> { return this.http.get<Portfolio>('/api/loans/portfolio'); }
+  previewLoan(p: Record<string, unknown>): Observable<LoanPreview> { return this.http.post<LoanPreview>('/api/loans/preview', p); }
+  applyLoan(p: Record<string, unknown>): Observable<{ id: string; number: string; approval_id: string }> {
+    return this.http.post<{ id: string; number: string; approval_id: string }>('/api/loans', p);
+  }
+  repayLoan(id: string, amount: string): Observable<{ ref: string }> { return this.http.post<{ ref: string }>(`/api/loans/${id}/repayments`, { amount }); }
+  writeOffLoan(id: string, reason: string): Observable<{ approval_id: string }> {
+    return this.http.post<{ approval_id: string }>(`/api/loans/${id}/write-off`, { reason });
+  }
+
   // Teller and reports
   desk(): Observable<Desk> { return this.http.get<Desk>('/api/teller'); }
   teller(action: 'till/open' | 'till/close' | 'deposit' | 'withdrawal' | 'vault', body: Record<string, unknown>): Observable<{ ref?: string; approval_id?: string }> {
@@ -262,6 +279,30 @@ export class Api {
     return this.http.get<Page<AuditLine>>('/api/audit', { params: params(f) });
   }
 }
+
+export interface LoanProduct {
+  id: string; code: string; name: string; method: 'ANNUITY' | 'DECLINING' | 'FLAT'; interest_rate: string; min_amount: string; max_amount: string;
+  min_term: number; max_term: number; grace_months: number; fee_percent: string; status: string;
+}
+export interface LoanClass { code: string; name?: string; min_days_past_due: number; provision_percent: string }
+export interface LoanRow {
+  id: string; number: string; status: 'APPLIED' | 'ACTIVE' | 'CLOSED' | 'REJECTED' | 'WRITTEN_OFF'; principal: string; outstanding: string;
+  interest_rate: string; term_months: number; disbursed_on: string | null; maturity_date: string | null; days_past_due: number; class: string;
+  provision: string; customer: string; customer_number: string; product: string;
+}
+export interface Instalment {
+  n: number; due_date: string; principal: string; interest: string; paid_principal: string; paid_interest: string; interest_recognised: boolean;
+}
+export interface Loan extends LoanRow {
+  customer_id: string; account_id: string; account_number: string; product_name: string; class_name: string; method: string; grace_months: number;
+  fee: string; deferred_fee: string; purpose: string; closed_on: string | null; due_now: string; payoff: string; schedule: Instalment[];
+  events: { kind: string; amount: string; note: string | null; created_at: string; ref: string; business_date: string }[];
+}
+export interface Portfolio {
+  classes: (LoanClass & { loans: number; outstanding: string; provision: string })[];
+  outstanding: string; provision: string; non_performing: string; npl_ratio: string;
+}
+export interface LoanPreview { fee: string; total_interest: string; schedule: { n: number; due_date: string; principal: string; interest: string; total: string }[] }
 
 /** A session that ended (time-out, deactivated, roles changed): back to signing in. */
 export const signedOutInterceptor: HttpInterceptorFn = (req, next) =>

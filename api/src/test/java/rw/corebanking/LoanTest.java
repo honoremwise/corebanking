@@ -82,6 +82,10 @@ class LoanTest extends AccountTestSupport {
         return ok(mvc.perform(get("/api/loans/" + id).with(as(creditOfficer))));
     }
 
+    static BigDecimal dec(JsonNode n) {
+        return new BigDecimal(n.asText());
+    }
+
     void cashOut(String account, String amount) {
         UUID cash = jdbc.queryForObject("SELECT id FROM gl_accounts WHERE code = '1100'", Map.of(), UUID.class);
         UUID branch = jdbc.queryForObject("SELECT branch_id FROM accounts WHERE id = :id", Map.of("id", UUID.fromString(account)), UUID.class);
@@ -110,15 +114,15 @@ class LoanTest extends AccountTestSupport {
         String acct = open(c, "CUR-" + suffix, Map.of());
 
         JsonNode preview = ok(postAs(creditOfficer, "/api/loans/preview", Map.of("product_code", product, "amount", "1200000", "term_months", 12)));
-        assertThat(preview.get("schedule").get(0).get("total").decimalValue()).isEqualByComparingTo("106618.55");
-        assertThat(preview.get("fee").decimalValue()).isEqualByComparingTo("24000");
+        assertThat(dec(preview.get("schedule").get(0).get("total"))).isEqualByComparingTo("106618.55");
+        assertThat(dec(preview.get("fee"))).isEqualByComparingTo("24000");
         postAs(creditOfficer, "/api/loans", Map.of("customer_id", c, "product_code", product, "account_id", acct, "amount", "99000",
                 "term_months", 12, "purpose", "Too small")).andExpect(jsonPath("$.code").value("outside_product_limits"));
         postAs(officer, "/api/loans", Map.of()).andExpect(status().isForbidden());
 
         JsonNode l = disbursed(acct, c, product);
         assertThat(l.get("status").asText()).isEqualTo("ACTIVE");
-        assertThat(l.get("outstanding").decimalValue()).isEqualByComparingTo("1200000");
+        assertThat(dec(l.get("outstanding"))).isEqualByComparingTo("1200000");
         assertThat(l.get("schedule")).hasSize(12);
         assertThat(balance(acct)).isEqualTo("1176000.00");   // less the 2% fee
         lendingAgrees();
@@ -126,18 +130,18 @@ class LoanTest extends AccountTestSupport {
         String id = l.get("id").asText();
         ok(postAs(officer, "/api/loans/" + id + "/repayments", Map.of("amount", "105562.88")));   // the whole last instalment
         l = loan(id);
-        assertThat(l.get("outstanding").decimalValue()).isEqualByComparingTo("1094437.12");
+        assertThat(dec(l.get("outstanding"))).isEqualByComparingTo("1094437.12");
         JsonNode last = l.get("schedule").get(11);
-        assertThat(last.get("paid_principal").decimalValue()).isEqualByComparingTo("105562.88");
-        assertThat(last.get("interest").decimalValue()).isEqualByComparingTo("0");   // its interest is not charged
+        assertThat(dec(last.get("paid_principal"))).isEqualByComparingTo("105562.88");
+        assertThat(dec(last.get("interest"))).isEqualByComparingTo("0");   // its interest is not charged
 
         cashIn(acct, "100000");
-        postAs(officer, "/api/loans/" + id + "/repayments", Map.of("amount", l.get("payoff").decimalValue().add(BigDecimal.ONE)))
+        postAs(officer, "/api/loans/" + id + "/repayments", Map.of("amount", dec(l.get("payoff")).add(BigDecimal.ONE)))
                 .andExpect(jsonPath("$.code").value("more_than_owed"));
         ok(postAs(officer, "/api/loans/" + id + "/repayments", Map.of("amount", l.get("payoff"))));
         l = loan(id);
         assertThat(l.get("status").asText()).isEqualTo("CLOSED");
-        assertThat(l.get("deferred_fee").decimalValue()).isEqualByComparingTo("0");
+        assertThat(dec(l.get("deferred_fee"))).isEqualByComparingTo("0");
         assertThat(balance(acct)).isEqualTo("76000.00");
         lendingAgrees();
     }
@@ -158,22 +162,22 @@ class LoanTest extends AccountTestSupport {
         moveTo(due.plusDays(1));   // the first instalment fell due; nothing to collect
         l = loan(id);
         assertThat(l.get("schedule").get(0).get("interest_recognised").asBoolean()).isTrue();
-        assertThat(l.get("due_now").decimalValue()).isEqualByComparingTo("106618.55");
+        assertThat(dec(l.get("due_now"))).isEqualByComparingTo("106618.55");
         assertThat(l.get("class").asText()).isEqualTo("NORMAL");
-        assertThat(l.get("provision").decimalValue()).isEqualByComparingTo("12000");   // 1% of 1,200,000
+        assertThat(dec(l.get("provision"))).isEqualByComparingTo("12000");   // 1% of 1,200,000
         lendingAgrees();
 
         moveTo(due.plusDays(32));   // 31 days past due
         l = loan(id);
         assertThat(l.get("days_past_due").asInt()).isEqualTo(31);
         assertThat(l.get("class").asText()).isEqualTo("WATCH");
-        assertThat(l.get("provision").decimalValue()).isEqualByComparingTo("36000");   // 3%
+        assertThat(dec(l.get("provision"))).isEqualByComparingTo("36000");   // 3%
 
         cashIn(acct, "50000");   // part of what is due
         moveTo(due.plusDays(33));
         l = loan(id);
-        assertThat(l.get("schedule").get(0).get("paid_interest").decimalValue()).isEqualByComparingTo("12000");
-        assertThat(l.get("schedule").get(0).get("paid_principal").decimalValue()).isEqualByComparingTo("38000");
+        assertThat(dec(l.get("schedule").get(0).get("paid_interest"))).isEqualByComparingTo("12000");
+        assertThat(dec(l.get("schedule").get(0).get("paid_principal"))).isEqualByComparingTo("38000");
         assertThat(balance(acct)).isEqualTo("0.00");
 
         cashIn(acct, "100000");   // the rest of the first instalment
@@ -195,7 +199,7 @@ class LoanTest extends AccountTestSupport {
         approve(finance, asked);
         l = loan(id);
         assertThat(l.get("status").asText()).isEqualTo("WRITTEN_OFF");
-        assertThat(l.get("outstanding").decimalValue()).isEqualByComparingTo("0");
+        assertThat(dec(l.get("outstanding"))).isEqualByComparingTo("0");
         lendingAgrees();
     }
 

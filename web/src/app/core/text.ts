@@ -129,6 +129,16 @@ const MESSAGES: Record<string, string> = {
   next_day_not_reached: 'The next business day has not started yet.',
   no_open_day: 'No business day is open.',
   parent_is_postable: 'Choose a heading (an account that takes no entries) as the parent.',
+  outside_product_limits: 'Outside the loan product\'s limits (amount or term).',
+  loan_not_applied: 'This loan is no longer waiting for approval.',
+  loan_not_active: 'The loan is not active.',
+  more_than_owed: 'More than the loan needs to settle it today.',
+  more_than_due: 'More than is due.',
+  nothing_to_write_off: 'Nothing is left to write off.',
+  every_class_required: 'Give every class, in order.',
+  days_must_increase: 'Normal starts at 0 days and each class starts later than the one before.',
+  below_minimum: 'Lower than the minimum.',
+  unknown_customer: 'No such customer.',
   unknown: 'Something went wrong. Try again.',
 };
 
@@ -149,7 +159,7 @@ export const ROLE_DUTIES: Record<string, string> = {
   COMPLIANCE: 'Approves new customers and their KYC; AML later.',
   CUSTOMER_SERVICE: 'Opens customers and accounts, makes transfers, places holds.',
   TELLER: 'Takes deposits and pays withdrawals at their till.', HEAD_TELLER: 'Keeps the vault; approves tills and cash above the limit.',
-  BRANCH_MANAGER: 'Approves account openings, large transfers, hold releases, closures and reversals.', CREDIT_OFFICER: 'Loan applications (later phase).', CREDIT_MANAGER: 'Loan approvals (later phase).',
+  BRANCH_MANAGER: 'Approves account openings, large transfers, hold releases, closures and reversals.', CREDIT_OFFICER: 'Loan applications and repayments.', CREDIT_MANAGER: 'Approves (and so disburses) loans; asks for write-offs.',
 };
 
 /** How the core names a customer's fields, in words. */
