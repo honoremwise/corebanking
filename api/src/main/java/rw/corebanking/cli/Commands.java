@@ -165,7 +165,7 @@ public class Commands {
         }
         int lent = seedLoans();
         if (lent > 0) {
-            System.out.println("Demo loans: 3 loan products and " + lent + " loans (disbursed, collected at close of business).");
+            System.out.println("Demo loans: 3 loan products, " + lent + " loans (disbursed, collected at close of business) and an overdraft.");
         }
         System.out.println("Demo bank ready.");
         return 0;
@@ -320,6 +320,12 @@ public class Commands {
             approvals.approve((UUID) applied.get("approval_id"), manager.get().principal());
             n++;
         }
+        // One overdraft, as if approved by credit.manager: 2,000,000 at 18% for six months.
+        jdbc.update("""
+                UPDATE accounts SET overdraft_limit = 2000000, overdraft_rate = 18, overdraft_expiry = CAST(:e AS date)
+                WHERE id = (SELECT a.id FROM accounts a JOIN products p ON p.id = a.product_id
+                            WHERE p.code = 'CUR-STD' AND a.status = 'ACTIVE' ORDER BY a.number OFFSET 3 LIMIT 1)
+                """, Map.of("e", LocalDate.now().plusMonths(6)));
         return n;
     }
 

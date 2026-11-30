@@ -55,7 +55,7 @@ public class AccountLedger {
                           UUID checker, Long reversalOf, List<Leg> accounts, List<GlLeg> gl, boolean customer, LocalDate closing) {}
 
     private record Acct(UUID id, String number, String status, String restriction, BigDecimal balance, BigDecimal held,
-                        BigDecimal minBalance, UUID gl) {}
+                        BigDecimal minBalance, UUID gl, BigDecimal overdraft) {}
 
     @Transactional
     public LedgerService.Entry book(Booking b) {
@@ -63,12 +63,12 @@ public class AccountLedger {
         Map<UUID, Acct> accounts = new HashMap<>();
         for (UUID id : ids) {
             List<Acct> found = jdbc.query("""
-                    SELECT a.id, a.number, a.status, a.restriction, a.balance, p.min_balance, p.balance_gl_id,
+                    SELECT a.id, a.number, a.status, a.restriction, a.balance, p.min_balance, p.balance_gl_id, a.overdraft_limit,
                            (SELECT coalesce(sum(h.amount), 0) FROM holds h WHERE h.account_id = a.id AND h.status = 'ACTIVE') AS held
                     FROM accounts a JOIN products p ON p.id = a.product_id WHERE a.id = :id FOR UPDATE OF a
                     """, Map.of("id", id), (rs, i) -> new Acct(rs.getObject("id", UUID.class), rs.getString("number"),
                     rs.getString("status"), rs.getString("restriction"), rs.getBigDecimal("balance"), rs.getBigDecimal("held"),
-                    rs.getBigDecimal("min_balance"), rs.getObject("balance_gl_id", UUID.class)));
+                    rs.getBigDecimal("min_balance"), rs.getObject("balance_gl_id", UUID.class), rs.getBigDecimal("overdraft_limit")));
             if (found.isEmpty()) {
                 throw ApiException.notFound();
             }
@@ -94,8 +94,10 @@ public class AccountLedger {
                 }
             }
             BigDecimal after = a.balance().add(net.get(a.id()));
-            BigDecimal floor = b.customer() ? a.held().add(a.minBalance()) : BigDecimal.ZERO;
-            if (net.get(a.id()).signum() < 0 && after.compareTo(floor) < 0) {
+            // An overdraft lowers the floor. Debit interest on an overdrawn account is charged even past the limit.
+            BigDecimal floor = b.customer() ? a.held().add(a.minBalance()).subtract(a.overdraft()) : a.overdraft().negate();
+            boolean debitInterest = !b.customer() && "ODI".equals(b.code());
+            if (!debitInterest && net.get(a.id()).signum() < 0 && after.compareTo(floor) < 0) {
                 throw new ApiException(HttpStatus.CONFLICT, "insufficient_funds", a.number());
             }
         }
@@ -133,10 +135,10 @@ public class AccountLedger {
         return e;
     }
 
-    /** What the customer may use now: the balance less holds and the product's minimum balance. */
+    /** What the customer may use now: the balance less holds and the product's minimum balance, plus any overdraft. */
     public BigDecimal available(UUID account) {
         return jdbc.queryForObject("""
-                SELECT a.balance - p.min_balance - (SELECT coalesce(sum(h.amount), 0) FROM holds h WHERE h.account_id = a.id AND h.status = 'ACTIVE')
+                SELECT a.balance + a.overdraft_limit - p.min_balance - (SELECT coalesce(sum(h.amount), 0) FROM holds h WHERE h.account_id = a.id AND h.status = 'ACTIVE')
                 FROM accounts a JOIN products p ON p.id = a.product_id WHERE a.id = :id
                 """, Map.of("id", account), BigDecimal.class);
     }

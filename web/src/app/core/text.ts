@@ -139,6 +139,10 @@ const MESSAGES: Record<string, string> = {
   days_must_increase: 'Normal starts at 0 days and each class starts later than the one before.',
   below_minimum: 'Lower than the minimum.',
   unknown_customer: 'No such customer.',
+  overdrafts_on_current_accounts: 'Overdrafts are for current accounts.',
+  expiry_within_a_year: 'Give an end date after today and at most a year away.',
+  single_obligor_limit: 'This would take the customer past the single obligor limit (loans plus overdrafts).',
+  account_overdrawn: 'The account is overdrawn: bring it back to zero first.',
   unknown: 'Something went wrong. Try again.',
 };
 

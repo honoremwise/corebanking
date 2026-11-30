@@ -100,6 +100,7 @@ export interface Account extends AccountRow {
   accrued_interest: string; interest_rate: string; restriction_reason: string | null; opened_on: string | null; closed_on: string | null;
   last_activity_on: string | null; principal: string | null; maturity_instruction: string | null; payout_account: string | null;
   funding_account: string | null; min_balance: string; branch_code: string; available: string; holds: Hold[];
+  overdraft_limit: string; overdraft_rate: string | null; overdraft_expiry: string | null; excess_since: string | null; accrued_debit_interest: string;
 }
 export interface StatementLine {
   business_date: string; value_date: string; code: string; code_name: string; narrative: string; debit: string; credit: string; balance_after: string; ref: string;
@@ -262,6 +263,17 @@ export class Api {
     return this.http.post<{ approval_id: string }>(`/api/loans/${id}/write-off`, { reason });
   }
 
+  // Overdrafts and limits
+  overdrafts(): Observable<OverdraftRow[]> { return this.http.get<OverdraftRow[]>('/api/overdrafts'); }
+  requestOverdraft(account: string, body: Record<string, unknown>): Observable<{ approval_id: string }> {
+    return this.http.post<{ approval_id: string }>(`/api/accounts/${account}/overdraft`, body);
+  }
+  bankLimits(): Observable<BankLimits> { return this.http.get<BankLimits>('/api/bank-limits'); }
+  saveBankLimits(l: BankLimits): Observable<{ approval_id: string }> { return this.http.put<{ approval_id: string }>('/api/bank-limits', l); }
+  exposure(customer: string): Observable<{ exposure: string; single_obligor_limit: string }> {
+    return this.http.get<{ exposure: string; single_obligor_limit: string }>(`/api/customers/${customer}/exposure`);
+  }
+
   // Teller and reports
   desk(): Observable<Desk> { return this.http.get<Desk>('/api/teller'); }
   teller(action: 'till/open' | 'till/close' | 'deposit' | 'withdrawal' | 'vault', body: Record<string, unknown>): Observable<{ ref?: string; approval_id?: string }> {
@@ -303,6 +315,12 @@ export interface Portfolio {
   outstanding: string; provision: string; non_performing: string; npl_ratio: string;
 }
 export interface LoanPreview { fee: string; total_interest: string; schedule: { n: number; due_date: string; principal: string; interest: string; total: string }[] }
+
+export interface OverdraftRow {
+  id: string; number: string; balance: string; overdraft_limit: string; overdraft_rate: string | null; overdraft_expiry: string | null;
+  excess_since: string | null; accrued_debit_interest: string; drawn: string; excess: string; customer: string; customer_number: string; customer_id: string;
+}
+export interface BankLimits { transfer_authorise_above: string; cash_authorise_above: string; single_obligor_limit: string }
 
 /** A session that ended (time-out, deactivated, roles changed): back to signing in. */
 export const signedOutInterceptor: HttpInterceptorFn = (req, next) =>

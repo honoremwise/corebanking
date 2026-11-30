@@ -61,9 +61,11 @@ public class LoanService {
     private final ApprovalService approvals;
     private final BusinessDateService days;
     private final AuditService audit;
+    private final rw.corebanking.credit.Exposure exposure;
 
     public LoanService(NamedParameterJdbcTemplate jdbc, AccountLedger ledger, ApprovalService approvals, BusinessDateService days,
-                       AuditService audit) {
+                       AuditService audit, rw.corebanking.credit.Exposure exposure) {
+        this.exposure = exposure;
         this.jdbc = jdbc;
         this.ledger = ledger;
         this.approvals = approvals;
@@ -258,6 +260,7 @@ public class LoanService {
         if (purpose.isEmpty() || purpose.length() > 200) {
             throw ApiException.invalid("required", "purpose");
         }
+        exposure.check(in.customerId(), amount);
         UUID id = UUID.randomUUID();
         String number = "LN" + jdbc.queryForObject("SELECT nextval('loan_number_seq')", Map.of(), Long.class);
         BigDecimal fee = fee(p, amount);
@@ -299,6 +302,7 @@ public class LoanService {
         LocalDate today = days.current().date();
         BigDecimal principal = (BigDecimal) l.get("principal");
         BigDecimal fee = (BigDecimal) l.get("fee");
+        exposure.check((UUID) l.get("customer_id"), principal);
         UUID account = (UUID) l.get("account_id");
         String number = (String) l.get("number");
         List<Leg> legs = new ArrayList<>();
@@ -535,7 +539,7 @@ public class LoanService {
     /** Takes what is due from each loan's account, as far as its available balance allows. */
     int collectDue(LocalDate day, LocalDate closing) {
         List<Map<String, Object>> loans = jdbc.queryForList("""
-                SELECT l.id, l.account_id FROM loans l JOIN accounts a ON a.id = l.account_id
+                SELECT l.id, l.account_id, a.overdraft_limit FROM loans l JOIN accounts a ON a.id = l.account_id
                 WHERE l.status = 'ACTIVE' AND a.status = 'ACTIVE' AND a.restriction NOT IN ('NO_DEBITS', 'ALL')
                   AND EXISTS (SELECT 1 FROM loan_schedule s WHERE s.loan_id = l.id AND s.due_date <= :d
                               AND s.paid_principal + s.paid_interest < s.principal + s.interest)
@@ -544,7 +548,9 @@ public class LoanService {
         int n = 0;
         for (Map<String, Object> r : loans) {
             UUID loan = (UUID) r.get("id");
-            BigDecimal take = ledger.available((UUID) r.get("account_id")).min(dueNow(loan, day));
+            // Collected from the account's own funds, never by drawing on an overdraft.
+            BigDecimal own = ledger.available((UUID) r.get("account_id")).subtract((BigDecimal) r.get("overdraft_limit")).max(BigDecimal.ZERO);
+            BigDecimal take = own.min(dueNow(loan, day));
             if (take.signum() > 0) {
                 collect(loan, take, day, AccountLedger.SYSTEM, false, closing, true);
                 n++;
