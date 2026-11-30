@@ -29,6 +29,11 @@ public class ProductController {
         return products.products();
     }
 
+    @GetMapping("/api/products/{id}/rates")
+    public List<Map<String, Object>> rateHistory(@PathVariable UUID id) {
+        return products.rateHistory(id);
+    }
+
     @GetMapping("/api/charges")
     public List<Map<String, Object>> charges() {
         return products.charges();

@@ -175,10 +175,12 @@ public class OverdraftService {
 
     // ---- bank limits ---------------------------------------------------------------------------------------------
 
-    public record LimitsIn(BigDecimal transferAuthoriseAbove, BigDecimal cashAuthoriseAbove, BigDecimal singleObligorLimit) {}
+    public record LimitsIn(BigDecimal transferAuthoriseAbove, BigDecimal cashAuthoriseAbove, BigDecimal singleObligorLimit,
+                           BigDecimal withholdingTaxPercent) {}
 
     public Map<String, Object> limits() {
-        return jdbc.queryForMap("SELECT transfer_authorise_above, cash_authorise_above, single_obligor_limit FROM bank_limits", Map.of());
+        return jdbc.queryForMap("SELECT transfer_authorise_above, cash_authorise_above, single_obligor_limit, withholding_tax_percent FROM bank_limits",
+                Map.of());
     }
 
     @Transactional
@@ -186,17 +188,23 @@ public class OverdraftService {
         BigDecimal transfer = Money.positive(in.transferAuthoriseAbove(), "transfer_authorise_above");
         BigDecimal cash = Money.positive(in.cashAuthoriseAbove(), "cash_authorise_above");
         BigDecimal obligor = Money.positive(in.singleObligorLimit(), "single_obligor_limit");
+        BigDecimal wht = in.withholdingTaxPercent() == null
+                ? jdbc.queryForObject("SELECT withholding_tax_percent FROM bank_limits", Map.of(), BigDecimal.class) : in.withholdingTaxPercent();
+        if (wht.signum() < 0 || wht.compareTo(new BigDecimal("50")) > 0 || wht.stripTrailingZeros().scale() > 2) {
+            throw ApiException.invalid("invalid", "withholding_tax_percent");
+        }
         Map<String, Object> p = Map.of("transfer_authorise_above", transfer.toPlainString(), "cash_authorise_above", cash.toPlainString(),
-                "single_obligor_limit", obligor.toPlainString());
+                "single_obligor_limit", obligor.toPlainString(), "withholding_tax_percent", wht.toPlainString());
         return approvals.create(LIMITS_KIND, "Bank limits: transfers authorised above " + Money.text(transfer) + ", cash above " + Money.text(cash)
-                + ", single obligor " + Money.text(obligor) + " RWF", p, maker);
+                + ", single obligor " + Money.text(obligor) + " RWF, withholding tax " + wht.toPlainString() + "%", p, maker);
     }
 
     @Transactional
     public String approveLimits(JsonNode p) {
         jdbc.update("""
-                UPDATE bank_limits SET transfer_authorise_above = :t, cash_authorise_above = :c, single_obligor_limit = :o
+                UPDATE bank_limits SET transfer_authorise_above = :t, cash_authorise_above = :c, single_obligor_limit = :o, withholding_tax_percent = :w
                 """, new MapSqlParameterSource().addValue("t", new BigDecimal(p.get("transfer_authorise_above").asText()))
+                .addValue("w", new BigDecimal(p.get("withholding_tax_percent").asText()))
                 .addValue("c", new BigDecimal(p.get("cash_authorise_above").asText()))
                 .addValue("o", new BigDecimal(p.get("single_obligor_limit").asText())));
         audit.record("bank_limits.changed", "bank_limits", "bank", Map.of());

@@ -52,7 +52,10 @@ public class ProductService {
 
     public record ProductIn(String code, String name, String line, String balanceGlCode, String interestGlCode,
                             BigDecimal interestRate, String capitalise, BigDecimal minBalance, BigDecimal minOpening,
-                            Integer dormantAfterDays, Integer termDays, List<String> chargeCodes, String status, String currency) {}
+                            Integer dormantAfterDays, Integer termDays, List<String> chargeCodes, String status, String currency,
+                            String tierMethod, List<TierIn> tiers) {}
+
+    public record TierIn(BigDecimal fromBalance, BigDecimal rate) {}
 
     // ---- charges ---------------------------------------------------------------------------------------------
 
@@ -183,6 +186,37 @@ public class ProductService {
         if (foreign && in.chargeCodes() != null && !in.chargeCodes().isEmpty()) {
             throw ApiException.invalid("no_charges_in_foreign_currency", "charge_codes");
         }
+        String tierMethod = in.tierMethod() == null || in.tierMethod().isBlank() ? "NONE" : upper(in.tierMethod());
+        if (!List.of("NONE", "LEVEL", "BAND").contains(tierMethod)) {
+            throw ApiException.invalid("invalid", "tier_method");
+        }
+        List<Map<String, String>> tiers = new java.util.ArrayList<>();
+        if (!tierMethod.equals("NONE")) {
+            if (line.equals("FIXED_DEPOSIT")) {
+                throw ApiException.invalid("no_tiers_on_deposits", "tier_method");
+            }
+            if (in.tiers() == null || in.tiers().isEmpty() || in.tiers().size() > 10) {
+                throw ApiException.invalid("tiers_required", "tiers");
+            }
+            BigDecimal previous = null;
+            for (int i = 0; i < in.tiers().size(); i++) {
+                TierIn t = in.tiers().get(i);
+                if (t == null || t.fromBalance() == null || t.rate() == null) {
+                    throw ApiException.invalid("required", "tiers." + i);
+                }
+                if (i == 0 ? t.fromBalance().signum() != 0 : t.fromBalance().compareTo(previous) <= 0) {
+                    throw ApiException.invalid("tiers_must_rise_from_zero", "tiers." + i + ".from_balance");
+                }
+                if (t.rate().signum() < 0 || t.rate().compareTo(new BigDecimal("100")) > 0 || t.rate().stripTrailingZeros().scale() > 4) {
+                    throw ApiException.invalid("invalid_rate", "tiers." + i + ".rate");
+                }
+                previous = t.fromBalance();
+                tiers.add(Map.of("from_balance", t.fromBalance().setScale(2, RoundingMode.HALF_UP).toPlainString(), "rate", t.rate().toPlainString()));
+            }
+            if (interestGlCodeMissing(in)) {
+                throw ApiException.invalid("interest_gl_required", "interest_gl_code");
+            }
+        }
         BigDecimal rate = in.interestRate() == null ? BigDecimal.ZERO : in.interestRate();
         if (rate.signum() < 0 || rate.compareTo(new BigDecimal("100")) > 0 || rate.stripTrailingZeros().scale() > 4) {
             throw ApiException.invalid("invalid_rate", "interest_rate");
@@ -218,6 +252,8 @@ public class ProductService {
         p.put("name", required(in.name(), "name"));
         p.put("line", line);
         p.put("currency", currency);
+        p.put("tier_method", tierMethod);
+        p.put("tiers", tiers);
         p.put("balance_gl_id", balanceGl.toString());
         p.put("balance_gl_code", in.balanceGlCode().trim());
         p.put("interest_gl_id", interestGl == null ? null : interestGl.toString());
@@ -247,21 +283,37 @@ public class ProductService {
                 .addValue("rate", new BigDecimal(p.get("interest_rate").asText())).addValue("cap", p.get("capitalise").asText())
                 .addValue("minbal", new BigDecimal(p.get("min_balance").asText())).addValue("minopen", new BigDecimal(p.get("min_opening").asText()))
                 .addValue("dormant", p.get("dormant_after_days").isNull() ? null : p.get("dormant_after_days").asInt())
-                .addValue("term", p.get("term_days").isNull() ? null : p.get("term_days").asInt()).addValue("status", p.get("status").asText());
+                .addValue("term", p.get("term_days").isNull() ? null : p.get("term_days").asInt()).addValue("status", p.get("status").asText())
+                .addValue("tier", p.has("tier_method") ? p.get("tier_method").asText() : "NONE");
         if (id == null) {
             jdbc.update("""
                     INSERT INTO products (id, code, name, line, currency, balance_gl_id, interest_gl_id, interest_rate, capitalise, min_balance,
-                        min_opening, dormant_after_days, term_days, status)
-                    VALUES (:id, :code, :name, :line, :currency, :bgl, :igl, :rate, :cap, :minbal, :minopen, :dormant, :term, :status)
+                        min_opening, dormant_after_days, term_days, status, tier_method)
+                    VALUES (:id, :code, :name, :line, :currency, :bgl, :igl, :rate, :cap, :minbal, :minopen, :dormant, :term, :status, :tier)
                     """, s);
         } else {
             jdbc.update("""
                     UPDATE products SET name = :name, balance_gl_id = :bgl, interest_gl_id = :igl, interest_rate = :rate, capitalise = :cap,
-                        min_balance = :minbal, min_opening = :minopen, dormant_after_days = :dormant, term_days = :term, status = :status
+                        min_balance = :minbal, min_opening = :minopen, dormant_after_days = :dormant, term_days = :term, status = :status,
+                        tier_method = :tier
                     WHERE id = :id
                     """, s);
             jdbc.update("DELETE FROM product_charges WHERE product_id = :id", Map.of("id", pid));
         }
+        jdbc.update("DELETE FROM product_interest_tiers WHERE product_id = :id", Map.of("id", pid));
+        if (p.has("tiers")) {
+            for (JsonNode t : p.get("tiers")) {
+                jdbc.update("INSERT INTO product_interest_tiers (product_id, from_balance, rate) VALUES (:p, :f, :r)",
+                        new MapSqlParameterSource().addValue("p", pid).addValue("f", new BigDecimal(t.get("from_balance").asText()))
+                                .addValue("r", new BigDecimal(t.get("rate").asText())));
+            }
+        }
+        jdbc.update("""
+                INSERT INTO product_rate_history (product_id, effective_on, rate, tier_method, tiers)
+                SELECT :p, coalesce(max(business_date), current_date), :rate, :tier, :tiers FROM business_dates WHERE status <> 'CLOSED'
+                """, new MapSqlParameterSource().addValue("p", pid).addValue("rate", new BigDecimal(p.get("interest_rate").asText()))
+                .addValue("tier", p.has("tier_method") ? p.get("tier_method").asText() : "NONE")
+                .addValue("tiers", p.has("tiers") ? p.get("tiers").toString() : "[]"));
         for (JsonNode c : p.get("charge_ids")) {
             jdbc.update("INSERT INTO product_charges (product_id, charge_id) VALUES (:p, :c)",
                     new MapSqlParameterSource().addValue("p", pid).addValue("c", UUID.fromString(c.asText())));
@@ -274,7 +326,9 @@ public class ProductService {
 
     public List<Map<String, Object>> products() {
         return jdbc.queryForList("""
-                SELECT p.id::text AS id, p.code, p.name, p.line, p.currency, p.interest_rate::text AS interest_rate, p.capitalise,
+                SELECT p.id::text AS id, p.code, p.name, p.line, p.currency, p.interest_rate::text AS interest_rate, p.capitalise, p.tier_method,
+                       coalesce((SELECT json_agg(json_build_object('from_balance', t.from_balance::text, 'rate', t.rate::text) ORDER BY t.from_balance)::text
+                                 FROM product_interest_tiers t WHERE t.product_id = p.id), '[]') AS tiers,
                        p.min_balance::text AS min_balance, p.min_opening::text AS min_opening, p.dormant_after_days, p.term_days, p.status,
                        b.code AS balance_gl_code, b.name AS balance_gl_name, i.code AS interest_gl_code,
                        (SELECT count(*) FROM accounts a WHERE a.product_id = p.id AND a.status IN ('ACTIVE', 'DORMANT')) AS accounts,
@@ -283,6 +337,13 @@ public class ProductService {
                 FROM products p JOIN gl_accounts b ON b.id = p.balance_gl_id LEFT JOIN gl_accounts i ON i.id = p.interest_gl_id
                 ORDER BY p.line, p.code
                 """, Map.of()).stream().map(this::withJsonCharges).toList();
+    }
+
+    /** Every rate (and tier set) the product has had, newest first. */
+    public List<Map<String, Object>> rateHistory(UUID product) {
+        return jdbc.queryForList("""
+                SELECT effective_on, rate::text AS rate, tier_method, tiers, created_at FROM product_rate_history WHERE product_id = :p ORDER BY id DESC
+                """, Map.of("p", product));
     }
 
     public List<Map<String, Object>> charges() {
@@ -297,6 +358,7 @@ public class ProductService {
         Map<String, Object> out = new LinkedHashMap<>(row);
         try {
             out.put("charge_codes", json.readTree((String) row.get("charge_codes")));
+            out.put("tiers", json.readTree((String) row.get("tiers")));
         } catch (JsonProcessingException e) {
             throw new IllegalStateException(e);
         }
@@ -326,6 +388,10 @@ public class ProductService {
             throw ApiException.invalid("balance_gl_must_be_system_only", field);
         }
         return (UUID) g.get("id");
+    }
+
+    private static boolean interestGlCodeMissing(ProductIn in) {
+        return in.interestGlCode() == null || in.interestGlCode().isBlank();
     }
 
     private boolean exists(String sql, String code) {

@@ -160,6 +160,13 @@ const MESSAGES: Record<string, string> = {
   cash_in_rwf_only: 'The cash desk handles RWF accounts only.',
   rwf_accounts_only: 'Use an RWF account.',
   currency_mismatch: 'The two accounts are in different currencies.',
+  tiers_required: 'Give the tiers (up to ten).',
+  tiers_must_rise_from_zero: 'The first tier starts at 0 and each starts above the one before.',
+  no_tiers_on_deposits: 'Fixed deposits earn one rate.',
+  no_change: 'Nothing would change.',
+  str_reference_required: 'Give the FIU\'s reference for the suspicious transaction report.',
+  alert_not_open: 'This alert has already been decided.',
+  unknown_rule: 'Unknown rule.',
   unknown: 'Something went wrong. Try again.',
 };
 

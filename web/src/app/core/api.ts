@@ -69,7 +69,7 @@ export interface CustomerInput {
 /** A customer's full record: every column, plus owners and the onboarding decision. */
 export type Customer = Record<string, unknown> & {
   id: string; number: string; type: 'INDIVIDUAL' | 'COMPANY'; status: CustomerStatus; display_name: string; risk_rating: Risk;
-  risk_reasons: string[]; pep: boolean; branch_code: string; branch_name: string; created_by_name: string; approved_by_name: string | null;
+  risk_reasons: string[]; pep: boolean; tax_exempt: boolean; branch_code: string; branch_name: string; created_by_name: string; approved_by_name: string | null;
   created_at: string; approved_at: string | null; kyc_review_due: string | null; rejection_reason: string | null;
   beneficial_owners: (OwnerInput & { ownership_percent: string })[];
   approval: { id: string; status: string; checker_name: string | null; decided_at: string | null; reason: string | null } | null;
@@ -85,6 +85,7 @@ export interface Product {
   id: string; code: string; name: string; line: 'CURRENT' | 'SAVINGS' | 'FIXED_DEPOSIT'; currency: string; interest_rate: string;
   capitalise: string; min_balance: string; min_opening: string; dormant_after_days: number | null; term_days: number | null;
   status: 'ACTIVE' | 'RETIRED'; balance_gl_code: string; balance_gl_name: string; interest_gl_code: string | null; accounts: number;
+  tier_method: 'NONE' | 'LEVEL' | 'BAND'; tiers: { from_balance: string; rate: string }[];
   charge_codes: string[];
 }
 export interface Charge {
@@ -276,12 +277,31 @@ export class Api {
     return this.http.post<{ ref?: string; approval_id?: string; credited?: string; rate?: string }>('/api/fx/exchange', e);
   }
 
+  // AML and KYC
+  amlAlerts(status?: string): Observable<AmlAlert[]> { return this.http.get<AmlAlert[]>('/api/aml/alerts', { params: params({ status }) }); }
+  decideAlert(id: string, d: Record<string, unknown>): Observable<unknown> { return this.http.post(`/api/aml/alerts/${id}/decide`, d); }
+  amlRules(): Observable<AmlRule[]> { return this.http.get<AmlRule[]>('/api/aml/rules'); }
+  saveAmlRules(r: { code: string; threshold: string; enabled: boolean }[]): Observable<{ approval_id: string }> {
+    return this.http.put<{ approval_id: string }>('/api/aml/rules', r);
+  }
+  amlCashReport<T>(from?: string, to?: string): Observable<T> { return this.http.get<T>('/api/aml/cash-report', { params: params({ from, to }) }); }
+  kycQueue(): Observable<KycDue[]> { return this.http.get<KycDue[]>('/api/kyc/reviews'); }
+  kycReview(customer: string, note: string): Observable<{ next_due: string }> {
+    return this.http.post<{ next_due: string }>(`/api/customers/${customer}/kyc-review`, { note });
+  }
+
   // Standing orders
   standingOrders(account?: string): Observable<StandingOrder[]> { return this.http.get<StandingOrder[]>('/api/standing-orders', { params: params({ account }) }); }
   newStandingOrder(o: Record<string, unknown>): Observable<{ id: string; approval_id: string }> {
     return this.http.post<{ id: string; approval_id: string }>('/api/standing-orders', o);
   }
   cancelStandingOrder(id: string): Observable<unknown> { return this.http.post(`/api/standing-orders/${id}/cancel`, {}); }
+  taxExemption(customer: string, exempt: boolean, reason: string): Observable<{ approval_id: string }> {
+    return this.http.post<{ approval_id: string }>(`/api/customers/${customer}/tax-exemption`, { exempt, reason });
+  }
+  productRates(id: string): Observable<{ effective_on: string; rate: string; tier_method: string; tiers: string; created_at: string }[]> {
+    return this.http.get<{ effective_on: string; rate: string; tier_method: string; tiers: string; created_at: string }[]>(`/api/products/${id}/rates`);
+  }
 
   // Overdrafts and limits
   overdrafts(): Observable<OverdraftRow[]> { return this.http.get<OverdraftRow[]>('/api/overdrafts'); }
@@ -299,7 +319,7 @@ export class Api {
   teller(action: 'till/open' | 'till/close' | 'deposit' | 'withdrawal' | 'vault', body: Record<string, unknown>): Observable<{ ref?: string; approval_id?: string }> {
     return this.http.post<{ ref?: string; approval_id?: string }>(`/api/teller/${action}`, body);
   }
-  report<T>(name: 'balance-sheet' | 'income-statement' | 'reconciliation', p: Record<string, string | undefined> = {}): Observable<T> {
+  report<T>(name: string, p: Record<string, string | undefined> = {}): Observable<T> {
     return this.http.get<T>(`/api/reports/${name}`, { params: params(p) });
   }
 
@@ -343,12 +363,22 @@ export interface OverdraftRow {
 export interface Currency { code: string; name: string; active: boolean; buy: string | null; mid: string | null; sell: string | null; effective_on: string | null }
 export interface RateRow { effective_on: string; buy: string; mid: string; sell: string; entered_by: string; approved_by: string; created_at: string }
 export interface FxQuote { from_currency: string; to_currency: string; amount: string; credited: string; rate: string }
+export interface AmlAlert {
+  id: string; number: string; rule: string; rule_name: string; business_date: string; amount: string; details: string; status: string;
+  outcome_note: string | null; str_reference: string | null; decided_at: string | null; decided_by: string | null; customer_id: string;
+  customer_number: string; customer: string; risk_rating: string; pep: boolean; account_id: string | null; account_number: string | null;
+}
+export interface AmlRule { code: string; name: string; description: string; threshold: string; enabled: boolean }
+export interface KycDue {
+  id: string; number: string; display_name: string; type: string; risk_rating: string; pep: boolean; kyc_review_due: string;
+  last_kyc_review: string | null; branch_code: string; overdue: boolean; open_alerts: number;
+}
 export interface StandingOrder {
   id: string; amount: string; frequency: string; start_date: string; end_date: string | null; next_date: string; narrative: string;
   status: string; failed_since: string | null; runs: number; from_id: string; from_number: string; to_id: string; to_number: string;
   customer: string; beneficiary: string; last_outcome: string | null;
 }
-export interface BankLimits { transfer_authorise_above: string; cash_authorise_above: string; single_obligor_limit: string }
+export interface BankLimits { transfer_authorise_above: string; cash_authorise_above: string; single_obligor_limit: string; withholding_tax_percent: string }
 
 /** A session that ended (time-out, deactivated, roles changed): back to signing in. */
 export const signedOutInterceptor: HttpInterceptorFn = (req, next) =>

@@ -177,3 +177,4 @@ input.num { text-align: right; }
   body { background: #fff; }
   .sheet, .table-wrap { box-shadow: none; border-color: #bbb; }
 }
+tr.sel td { background: #EAF5F0; }

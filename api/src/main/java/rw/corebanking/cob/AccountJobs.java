@@ -17,6 +17,7 @@ import rw.corebanking.account.AccountLedger.GlLeg;
 import rw.corebanking.account.AccountLedger.Leg;
 import rw.corebanking.audit.AuditService;
 import rw.corebanking.calendar.EndOfDayJob;
+import rw.corebanking.common.Money;
 import rw.corebanking.product.ProductService;
 
 /**
@@ -41,12 +42,15 @@ public class AccountJobs {
     private final AccountLedger ledger;
     private final AuditService audit;
     private final rw.corebanking.fx.Rates rates;
+    private final rw.corebanking.tax.WithholdingTax tax;
 
-    public AccountJobs(NamedParameterJdbcTemplate jdbc, AccountLedger ledger, AuditService audit, rw.corebanking.fx.Rates rates) {
+    public AccountJobs(NamedParameterJdbcTemplate jdbc, AccountLedger ledger, AuditService audit, rw.corebanking.fx.Rates rates,
+                       rw.corebanking.tax.WithholdingTax tax) {
         this.jdbc = jdbc;
         this.ledger = ledger;
         this.audit = audit;
         this.rates = rates;
+        this.tax = tax;
     }
 
     static boolean monthEnd(LocalDate d) {
@@ -90,10 +94,11 @@ public class AccountJobs {
             for (LocalDate d = closing; d.isBefore(next); d = d.plusDays(1)) {
                 accrued = jdbc.update("""
                         UPDATE accounts a SET accrued_interest = a.accrued_interest
-                            + round(a.balance * coalesce(a.interest_rate, p.interest_rate) / 100 / 365, 6)
+                            + round(interest_a_year(p.id, p.tier_method, a.interest_rate, p.interest_rate, a.balance) / 365, 6)
                         FROM products p
                         WHERE p.id = a.product_id AND a.status IN ('ACTIVE', 'DORMANT') AND a.balance > 0
-                          AND coalesce(a.interest_rate, p.interest_rate) > 0 AND p.capitalise <> 'NONE'
+                          AND (coalesce(a.interest_rate, p.interest_rate) > 0 OR (a.interest_rate IS NULL AND p.tier_method <> 'NONE'))
+                          AND p.capitalise <> 'NONE'
                           AND (a.maturity_date IS NULL OR :d < a.maturity_date)
                         """, Map.of("d", d));
                 if (monthEnd(d)) {
@@ -118,15 +123,29 @@ public class AccountJobs {
                 List<Map<String, Object>> chunk = due.subList(i, Math.min(due.size(), i + ACCOUNTS_PER_ENTRY));
                 List<Leg> legs = new ArrayList<>();
                 BigDecimal total = BigDecimal.ZERO;
+                BigDecimal net = BigDecimal.ZERO;
+                String currency = ((String) p.get("currency")).trim();
+                Map<UUID, BigDecimal[]> taxed = new java.util.LinkedHashMap<>();
                 for (Map<String, Object> a : chunk) {
                     BigDecimal amount = (BigDecimal) a.get("amount");
-                    legs.add(Leg.credit((UUID) a.get("id"), amount, "Interest to " + monthEnd));
+                    BigDecimal wht = tax.on((UUID) a.get("id"), amount);
+                    legs.add(Leg.credit((UUID) a.get("id"), amount.subtract(wht), "Interest to " + monthEnd
+                            + (wht.signum() > 0 ? " (" + Money.text(amount) + " less " + Money.text(wht) + " withholding tax)" : "")));
                     total = total.add(amount);
+                    net = net.add(amount.subtract(wht));
+                    taxed.put((UUID) a.get("id"), new BigDecimal[] {amount, wht});
                 }
-                ledger.book(new Booking("Interest to " + monthEnd + " (" + p.get("code") + ")", "INT", "INTEREST", null,
-                        (UUID) chunk.get(0).get("branch_id"), AccountLedger.SYSTEM, null, null, legs,
-                        List.of(new GlLeg((UUID) p.get("interest_gl_id"), rates.toBase(((String) p.get("currency")).trim(), total, closing), null, null)),
-                        false, closing));
+                BigDecimal grossBase = rates.toBase(currency, total, closing);
+                BigDecimal taxBase = grossBase.subtract(rates.toBase(currency, net, closing));
+                List<GlLeg> gls = new ArrayList<>(List.of(new GlLeg((UUID) p.get("interest_gl_id"), grossBase, null, null)));
+                if (taxBase.signum() > 0) {
+                    gls.add(new GlLeg(tax.gl(), null, taxBase, "Withholding tax on interest to " + monthEnd));
+                }
+                var e = ledger.book(new Booking("Interest to " + monthEnd + " (" + p.get("code") + ")", "INT", "INTEREST", null,
+                        (UUID) chunk.get(0).get("branch_id"), AccountLedger.SYSTEM, null, null, legs, gls, false, closing));
+                for (Map.Entry<UUID, BigDecimal[]> t : taxed.entrySet()) {
+                    tax.record(t.getKey(), e.id(), closing, currency, t.getValue()[0], t.getValue()[1], rates.toBase(currency, t.getValue()[1], closing));
+                }
                 for (Map<String, Object> a : chunk) {
                     jdbc.update("UPDATE accounts SET accrued_interest = accrued_interest - :x WHERE id = :id",
                             new MapSqlParameterSource().addValue("x", a.get("amount")).addValue("id", a.get("id")));
@@ -164,14 +183,22 @@ public class AccountJobs {
                 }
                 List<Leg> legs = new ArrayList<>();
                 List<GlLeg> gl = new ArrayList<>();
+                BigDecimal wht = BigDecimal.ZERO;
                 if (interest.signum() > 0 && interestGl != null) {
-                    legs.add(Leg.credit(id, interest, "Interest to maturity " + d.get("maturity_date")));
+                    wht = tax.on(id, interest);
+                    legs.add(Leg.credit(id, interest.subtract(wht), "Interest to maturity " + d.get("maturity_date")
+                            + (wht.signum() > 0 ? " (less " + Money.text(wht) + " withholding tax)" : "")));
                     gl.add(new GlLeg(interestGl, interest, null, "Deposit interest " + d.get("number")));
+                    if (wht.signum() > 0) {
+                        gl.add(new GlLeg(tax.gl(), null, wht, "Withholding tax on deposit " + d.get("number")));
+                    }
                 }
+                BigDecimal netInterest = interest.subtract(wht);
                 if (rollOver) {
                     if (!legs.isEmpty()) {
-                        ledger.book(new Booking("Deposit " + d.get("number") + " rolled over", "FDM", "DEPOSIT", null,
+                        var e = ledger.book(new Booking("Deposit " + d.get("number") + " rolled over", "FDM", "DEPOSIT", null,
                                 (UUID) d.get("branch_id"), AccountLedger.SYSTEM, null, null, legs, gl, false, closing));
+                        tax.record(id, e.id(), closing, "RWF", interest, wht, wht);
                     }
                     LocalDate maturity = ((java.sql.Date) d.get("maturity_date")).toLocalDate();
                     jdbc.update("""
@@ -181,11 +208,12 @@ public class AccountJobs {
                             .addValue("m", maturity.plusDays(((Number) d.get("term_days")).longValue())).addValue("id", id));
                     rolled++;
                 } else {
-                    BigDecimal total = principal.add(interest.signum() > 0 && interestGl != null ? interest : BigDecimal.ZERO);
+                    BigDecimal total = principal.add(interest.signum() > 0 && interestGl != null ? netInterest : BigDecimal.ZERO);
                     legs.add(Leg.debit(id, total, "Paid out at maturity"));
                     legs.add(Leg.credit((UUID) d.get("payout_account_id"), total, "Deposit " + d.get("number") + " matured"));
-                    ledger.book(new Booking("Deposit " + d.get("number") + " matured", "FDM", "DEPOSIT", null, (UUID) d.get("branch_id"),
+                    var e = ledger.book(new Booking("Deposit " + d.get("number") + " matured", "FDM", "DEPOSIT", null, (UUID) d.get("branch_id"),
                             AccountLedger.SYSTEM, null, null, legs, gl, false, closing));
+                    tax.record(id, e.id(), closing, "RWF", interest, wht, wht);
                     jdbc.update("UPDATE accounts SET status = 'CLOSED', closed_on = :d, accrued_interest = 0 WHERE id = :id",
                             new MapSqlParameterSource().addValue("d", closing).addValue("id", id));
                     paid++;

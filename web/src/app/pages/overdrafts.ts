@@ -11,7 +11,7 @@ import { accountNumber } from './accounts';
   selector: 'cb-overdrafts',
   imports: [FormsModule, RouterLink],
   template: `
-    <div class="page-head"><div><h1>Overdrafts and limits</h1>
+    <div class="page-head"><div><h1>Overdrafts and bank limits</h1>
       <p class="muted">A credit officer asks for an overdraft from the account's page; a credit manager approves. Debit interest accrues daily and is charged at month end.</p></div></div>
     @if (notice()) { <p class="alert ok">{{ notice() }}</p> }
     @if (error()) { <p class="alert error" role="alert">{{ error() }}</p> }
@@ -31,6 +31,7 @@ import { accountNumber } from './accounts';
           <label>Transfers need approval above (RWF)<input name="t" class="num" [(ngModel)]="l.transfer_authorise_above" [disabled]="!session.has('FINANCE')"></label>
           <label>Cash needs the head teller above (RWF)<input name="c" class="num" [(ngModel)]="l.cash_authorise_above" [disabled]="!session.has('FINANCE')"></label>
           <label>Single obligor limit (RWF)<input name="o" class="num" [(ngModel)]="l.single_obligor_limit" [disabled]="!session.has('FINANCE')"></label>
+          <label>Withholding tax on interest (%)<input name="w" class="num" [(ngModel)]="l.withholding_tax_percent" [disabled]="!session.has('FINANCE')"></label>
           @if (session.has('FINANCE')) { <div class="wide actions"><button class="btn" type="submit" [disabled]="busy()">Ask another finance officer</button></div> }
         </form>
         <p class="muted small">The single obligor limit caps one customer's loans plus overdraft limits. BNR sets it as a share of core capital: keep it up to date.</p>
@@ -59,7 +60,7 @@ export class OverdraftsPage implements OnInit {
     this.busy.set(true);
     this.error.set(null);
     this.api.saveBankLimits({ transfer_authorise_above: clean(l.transfer_authorise_above), cash_authorise_above: clean(l.cash_authorise_above),
-      single_obligor_limit: clean(l.single_obligor_limit) }).subscribe({
+      single_obligor_limit: clean(l.single_obligor_limit), withholding_tax_percent: clean(l.withholding_tax_percent) }).subscribe({
       next: () => { this.busy.set(false); this.notice.set('Waiting for another finance officer.'); },
       error: (e) => { this.busy.set(false); this.error.set(message(problem(e).code)); },
     });
