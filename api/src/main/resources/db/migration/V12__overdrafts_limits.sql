@@ -12,3 +12,7 @@ ALTER TABLE accounts
 ALTER TABLE bank_limits ADD COLUMN single_obligor_limit numeric(20,2) NOT NULL DEFAULT 2000000000 CHECK (single_obligor_limit > 0);
 
 INSERT INTO transaction_codes (code, name) VALUES ('ODI', 'Overdraft interest');
+
+-- Only an account that has been given an overdraft (so has a debit rate) may go below zero.
+ALTER TABLE accounts DROP CONSTRAINT accounts_not_negative;
+ALTER TABLE accounts ADD CONSTRAINT accounts_not_negative CHECK (balance >= 0 OR overdraft_rate IS NOT NULL);
