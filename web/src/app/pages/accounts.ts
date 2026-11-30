@@ -183,6 +183,11 @@ type Panel = 'transfer' | 'hold' | 'restriction' | 'close' | 'reactivate' | null
             <dt>Available</dt><dd class="num" style="text-align:left">{{ fmt(a.available) }}</dd>
             <dt>Interest so far</dt><dd class="num" style="text-align:left">{{ accrued(a.accrued_interest) }} at {{ rate(a.interest_rate) }}% a year</dd>
             @if (a.line !== 'FIXED_DEPOSIT') { <dt>Minimum balance</dt><dd>{{ fmt(a.min_balance) }}</dd> }
+            @if (a.overdraft_limit !== '0.00' || a.excess_since) {
+              <dt>Overdraft</dt><dd>{{ fmt(a.overdraft_limit) }} at {{ a.overdraft_rate }}% until {{ a.overdraft_expiry || '—' }}</dd>
+              <dt>Debit interest so far</dt><dd>{{ fmt(a.accrued_debit_interest) }}</dd>
+              @if (a.excess_since) { <dt>Over the limit since</dt><dd><span class="tag bad">{{ a.excess_since }}</span></dd> }
+            }
           </dl>
         </section>
         <section class="sheet">
@@ -210,6 +215,16 @@ type Panel = 'transfer' | 'hold' | 'restriction' | 'close' | 'reactivate' | null
             @if (a.line !== 'FIXED_DEPOSIT') { <button class="btn ghost" type="button" (click)="open('close')">Close the account</button> }
           }
         </div>
+      }
+      @if (session.has('CREDIT_OFFICER') && a.line === 'CURRENT' && a.status === 'ACTIVE') {
+        <form class="sheet grid" (ngSubmit)="overdraft()">
+          <h2 class="wide">Overdraft</h2>
+          <label>Limit (RWF, 0 cancels)<input name="odl" class="num" [(ngModel)]="odLimit" inputmode="decimal" required></label>
+          <label>Rate (% a year)<input name="odr" class="num" [(ngModel)]="odRate" inputmode="decimal"></label>
+          <label>Until<input name="ode" type="date" [(ngModel)]="odExpiry"></label>
+          <label class="wide-2">Reason<input name="odw" [(ngModel)]="odReason" maxlength="200"></label>
+          <div class="wide actions"><button class="btn" type="submit" [disabled]="busy()">Ask a credit manager</button></div>
+        </form>
       }
 
       @if (panel() === 'transfer') {
@@ -293,7 +308,7 @@ type Panel = 'transfer' | 'hold' | 'restriction' | 'close' | 'reactivate' | null
 })
 export class AccountPage implements OnInit {
   private api = inject(Api);
-  private session = inject(Session);
+  readonly session = inject(Session);
   readonly id = input.required<string>();
   readonly acct = signal<Account | null>(null);
   readonly st = signal<Statement | null>(null);
@@ -314,6 +329,10 @@ export class AccountPage implements OnInit {
   until = '';
   restrictionIn = 'NO_DEBITS';
   closeTo = '';
+  odLimit = '';
+  odRate = '18';
+  odExpiry = '';
+  odReason = '';
   from = '';
   toDate = '';
 
@@ -383,6 +402,11 @@ export class AccountPage implements OnInit {
 
   act(action: 'reactivate' | 'close', body: Record<string, unknown>): void {
     this.run(this.api.accountAction(this.id(), action, body), () => 'Sent for approval.');
+  }
+
+  overdraft(): void {
+    this.run(this.api.requestOverdraft(this.id(), { limit: this.odLimit.replace(/[,\s]/g, ''), rate: this.odRate || null,
+      expiry: this.odExpiry || null, reason: this.odReason.trim() || null }), () => 'Sent to a credit manager for approval.');
   }
 
   release(hold: string): void {

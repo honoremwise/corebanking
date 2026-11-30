@@ -113,7 +113,8 @@ export class ApprovalsPage implements OnInit {
       TRANSFER: 'Transfer above the limit', HOLD_RELEASE: 'Hold release', ACCOUNT_RESTRICTION: 'Posting restriction',
       ACCOUNT_REACTIVATION: 'Reactivation of a dormant account', ACCOUNT_CLOSURE: 'Account closure', ACCOUNT_REVERSAL: 'Reversal of an account movement',
       VAULT_CASH: 'Vault cash', TILL_OPEN: 'Till opening', TILL_CLOSE: 'Till closing', CASH_ABOVE_LIMIT: 'Cash above the limit',
-      LOAN_PRODUCT: 'Loan product', LOAN_CLASSES: 'Loan classes and provisions', LOAN_APPROVAL: 'Loan (approval disburses)', LOAN_WRITE_OFF: 'Loan write-off' } as Record<string, string>)[kind] ?? kind;
+      LOAN_PRODUCT: 'Loan product', LOAN_CLASSES: 'Loan classes and provisions', LOAN_APPROVAL: 'Loan (approval disburses)', LOAN_WRITE_OFF: 'Loan write-off',
+      OVERDRAFT: 'Overdraft', BANK_LIMITS: 'Bank limits' } as Record<string, string>)[kind] ?? kind;
   }
 
   changes(a: Approval): FieldChange[] {

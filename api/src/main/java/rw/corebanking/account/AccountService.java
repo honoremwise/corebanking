@@ -359,6 +359,9 @@ public class AccountService {
         if ("FIXED_DEPOSIT".equals(a.get("line"))) {
             throw ApiException.conflict("fixed_deposits_close_at_maturity");
         }
+        if (((BigDecimal) a.get("balance")).signum() < 0) {
+            throw ApiException.conflict("account_overdrawn");
+        }
         if (transferTo != null) {
             ownAccount(transferTo, (UUID) a.get("customer_id"), "transfer_to");
             if (transferTo.equals(account)) {
@@ -477,7 +480,9 @@ public class AccountService {
                        a.restriction, a.restriction_reason, a.opened_on, a.closed_on, a.last_activity_on, a.principal::text AS principal,
                        a.maturity_date, a.maturity_instruction, pa.number AS payout_account, fa.number AS funding_account,
                        p.code AS product_code, p.name AS product_name, p.line, p.min_balance::text AS min_balance,
-                       c.id::text AS customer_id, c.number AS customer_number, c.display_name AS customer_name, b.code AS branch_code
+                       c.id::text AS customer_id, c.number AS customer_number, c.display_name AS customer_name, b.code AS branch_code,
+                       a.overdraft_limit::text AS overdraft_limit, a.overdraft_rate::text AS overdraft_rate, a.overdraft_expiry, a.excess_since,
+                       round(a.accrued_debit_interest, 2)::text AS accrued_debit_interest
                 FROM accounts a JOIN products p ON p.id = a.product_id JOIN customers c ON c.id = a.customer_id JOIN branches b ON b.id = a.branch_id
                 LEFT JOIN accounts pa ON pa.id = a.payout_account_id LEFT JOIN accounts fa ON fa.id = a.funding_account_id
                 WHERE a.id = :id
