@@ -35,7 +35,8 @@ public class LoanJobs {
                     collected += loans.collectDue(d, closing);
                 }
                 int classified = loans.classify(next.minusDays(1), closing);
-                return due + " instalments due, " + collected + " collections, " + classified + " loans reclassified";
+                int kept = loans.snapshot(closing);
+                return due + " instalments due, " + collected + " collections, " + classified + " loans reclassified, " + kept + " loans kept for returns";
             }
         };
     }

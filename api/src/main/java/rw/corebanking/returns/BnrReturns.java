@@ -23,9 +23,44 @@ public class BnrReturns {
     static final BigDecimal HUNDRED = new BigDecimal("100");
 
     private final NamedParameterJdbcTemplate jdbc;
+    private final rw.corebanking.calendar.BusinessDateService days;
 
-    public BnrReturns(NamedParameterJdbcTemplate jdbc) {
+    public BnrReturns(NamedParameterJdbcTemplate jdbc, rw.corebanking.calendar.BusinessDateService days) {
         this.jdbc = jdbc;
+        this.days = days;
+    }
+
+    /**
+     * Where loans and overdrafts are read from for a date: today (or later), the live records; an earlier day, the
+     * snapshot close of business took at the end of the latest business day on or before it.
+     */
+    private record Book(String loans, String overdrafts, Map<String, Object> params, LocalDate snapshot) {}
+
+    private Book book(LocalDate d) {
+        Map<String, Object> params = new java.util.HashMap<>();
+        params.put("d", d);
+        if (!d.isBefore(days.current().date())) {
+            return new Book("(SELECT id AS loan_id, customer_id, status, outstanding, days_past_due, class, provision, sector FROM loans WHERE status = 'ACTIVE')",
+                    "(SELECT id AS account_id, customer_id, overdraft_limit, balance FROM accounts WHERE overdraft_limit > 0 OR balance < 0)", params, null);
+        }
+        LocalDate snap = jdbc.queryForObject("SELECT max(business_date) FROM loan_snapshots WHERE business_date <= :d", Map.of("d", d), LocalDate.class);
+        LocalDate osnap = jdbc.queryForObject("SELECT max(business_date) FROM overdraft_snapshots WHERE business_date <= :d", Map.of("d", d), LocalDate.class);
+        params.put("snap", snap == null ? LocalDate.of(1900, 1, 1) : snap);
+        params.put("osnap", osnap == null ? LocalDate.of(1900, 1, 1) : osnap);
+        return new Book("(SELECT loan_id, customer_id, status, outstanding, days_past_due, class, provision, sector FROM loan_snapshots WHERE business_date = :snap)",
+                "(SELECT account_id, customer_id, overdraft_limit, balance FROM overdraft_snapshots WHERE business_date = :osnap)", params, snap);
+    }
+
+    private static String exposures(Book b) {
+        return """
+                SELECT c.id, c.number, c.display_name AS customer, c.risk_rating,
+                       coalesce((SELECT sum(outstanding) FROM %1$s l WHERE l.customer_id = c.id), 0) AS loans,
+                       coalesce((SELECT sum(greatest(overdraft_limit, -balance)) FROM %2$s o WHERE o.customer_id = c.id), 0) AS overdrafts,
+                       coalesce((SELECT sum(outstanding) FROM %1$s l WHERE l.customer_id = c.id), 0)
+                       + coalesce((SELECT sum(greatest(overdraft_limit, -balance)) FROM %2$s o WHERE o.customer_id = c.id), 0) AS exposure
+                FROM customers c
+                WHERE EXISTS (SELECT 1 FROM %1$s l WHERE l.customer_id = c.id) OR EXISTS (SELECT 1 FROM %2$s o WHERE o.customer_id = c.id)
+                """.formatted(b.loans(), b.overdrafts());
     }
 
     /** Every postable GL's balance as at {@code d}: natural sign (assets and expenses debit, the rest credit), in RWF. */
@@ -81,12 +116,13 @@ public class BnrReturns {
         BigDecimal rwa = b.stream().filter(r -> "ASSET".equals(r.get("type")))
                 .map(r -> ((BigDecimal) r.get("balance")).multiply((BigDecimal) r.get("weight")).divide(HUNDRED, 2, RoundingMode.HALF_UP))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
+        Book src = book(d);
         Map<String, Object> book = jdbc.queryForMap("""
                 SELECT coalesce(sum(outstanding), 0) AS outstanding,
-                       coalesce(sum(outstanding) FILTER (WHERE class IN ('SUBSTANDARD', 'DOUBTFUL', 'LOSS')), 0) AS npl
-                FROM loans WHERE status = 'ACTIVE'
-                """, Map.of());
-        Map<String, Object> largest = jdbc.queryForList(EXPOSURES + " ORDER BY exposure DESC LIMIT 1", Map.of()).stream().findFirst().orElse(Map.of());
+                       coalesce(sum(outstanding) FILTER (WHERE class IN (SELECT code FROM loan_classes WHERE non_performing)), 0) AS npl
+                FROM %s l
+                """.formatted(src.loans()), src.params());
+        Map<String, Object> largest = jdbc.queryForList(exposures(src) + " ORDER BY exposure DESC LIMIT 1", src.params()).stream().findFirst().orElse(Map.of());
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("as_of", d);
         out.put("core_capital", capital);
@@ -107,41 +143,40 @@ public class BnrReturns {
         return out;
     }
 
-    public Map<String, Object> loanClassification() {
+    public Map<String, Object> loanClassification(LocalDate d) {
+        Book src = book(d);
         Map<String, Object> out = new LinkedHashMap<>();
+        out.put("as_of", d);
         out.put("by_class", jdbc.queryForList("""
-                SELECT k.code, k.name, k.min_days_past_due, k.provision_percent, count(l.id) AS loans, coalesce(sum(l.outstanding), 0) AS outstanding,
-                       coalesce(sum(l.provision), 0) AS provision
-                FROM loan_classes k LEFT JOIN loans l ON l.class = k.code AND l.status = 'ACTIVE'
-                GROUP BY k.code, k.name, k.min_days_past_due, k.provision_percent ORDER BY k.min_days_past_due
-                """, Map.of()));
+                SELECT k.code, k.name, k.min_days_past_due, k.provision_percent, k.non_performing, count(l.loan_id) AS loans,
+                       coalesce(sum(l.outstanding), 0) AS outstanding, coalesce(sum(l.provision), 0) AS provision
+                FROM loan_classes k LEFT JOIN %s l ON l.class = k.code
+                GROUP BY k.code, k.name, k.min_days_past_due, k.provision_percent, k.non_performing ORDER BY k.min_days_past_due
+                """.formatted(src.loans()), src.params()));
         out.put("by_sector", jdbc.queryForList("""
                 SELECT sector, count(*) AS loans, sum(outstanding) AS outstanding,
-                       sum(outstanding) FILTER (WHERE class IN ('SUBSTANDARD', 'DOUBTFUL', 'LOSS')) AS non_performing, sum(provision) AS provision
-                FROM loans WHERE status = 'ACTIVE' GROUP BY sector ORDER BY sum(outstanding) DESC
-                """, Map.of()));
+                       coalesce(sum(outstanding) FILTER (WHERE class IN (SELECT code FROM loan_classes WHERE non_performing)), 0) AS non_performing,
+                       sum(provision) AS provision
+                FROM %s l GROUP BY sector ORDER BY sum(outstanding) DESC
+                """.formatted(src.loans()), src.params()));
+        out.put("interest_in_suspense", jdbc.queryForObject("""
+                SELECT coalesce(sum(l.credit - l.debit), 0) FROM journal_lines l JOIN gl_accounts g ON g.id = l.gl_account_id
+                JOIN journal_entries j ON j.id = l.entry_id WHERE g.code = '2460' AND j.business_date <= :d
+                """, Map.of("d", d), BigDecimal.class));
         out.put("written_off", jdbc.queryForMap("""
-                SELECT count(*) AS loans, coalesce(sum(e.amount), 0) AS amount FROM loan_events e WHERE e.kind = 'WRITE_OFF'
-                """, Map.of()));
+                SELECT count(*) AS loans, coalesce(sum(e.amount), 0) AS amount FROM loan_events e JOIN journal_entries j ON j.id = e.journal_id
+                WHERE e.kind = 'WRITE_OFF' AND j.business_date <= :d
+                """, Map.of("d", d)));
+        out.put("note", src.snapshot() == null ? "Loans as they stand now." : "Loans as at close of business on " + src.snapshot() + ".");
         return out;
     }
-
-    static final String EXPOSURES = """
-            SELECT c.id, c.number, c.display_name AS customer, c.risk_rating,
-                   coalesce((SELECT sum(outstanding) FROM loans WHERE customer_id = c.id AND status = 'ACTIVE'), 0) AS loans,
-                   coalesce((SELECT sum(greatest(overdraft_limit, -balance)) FROM accounts WHERE customer_id = c.id AND (overdraft_limit > 0 OR balance < 0)), 0) AS overdrafts,
-                   coalesce((SELECT sum(outstanding) FROM loans WHERE customer_id = c.id AND status = 'ACTIVE'), 0)
-                   + coalesce((SELECT sum(greatest(overdraft_limit, -balance)) FROM accounts WHERE customer_id = c.id AND (overdraft_limit > 0 OR balance < 0)), 0) AS exposure
-            FROM customers c
-            WHERE EXISTS (SELECT 1 FROM loans WHERE customer_id = c.id AND status = 'ACTIVE')
-               OR EXISTS (SELECT 1 FROM accounts WHERE customer_id = c.id AND (overdraft_limit > 0 OR balance < 0))
-            """;
 
     /** Each borrower's exposure against core capital: those at 10% or more are large exposures; the top 20 are listed. */
     public Map<String, Object> largeExposures(LocalDate d) {
         BigDecimal capital = coreCapital(d);
         List<Map<String, Object>> rows = new ArrayList<>();
-        for (Map<String, Object> r : jdbc.queryForList(EXPOSURES + " ORDER BY exposure DESC LIMIT 20", Map.of())) {
+        Book src = book(d);
+        for (Map<String, Object> r : jdbc.queryForList(exposures(src) + " ORDER BY exposure DESC LIMIT 20", src.params())) {
             Map<String, Object> x = new LinkedHashMap<>(r);
             BigDecimal share = pct((BigDecimal) r.get("exposure"), capital);
             x.put("percent_of_capital", share);
@@ -155,30 +190,33 @@ public class BnrReturns {
         return out;
     }
 
+    /** Deposits by product, size and depositor, each account's balance as at the end of {@code d} (from its entries). */
     public Map<String, Object> deposits(LocalDate d) {
         Map<String, Object> out = new LinkedHashMap<>();
-        String rwf = """
-                (CASE WHEN a.currency = 'RWF' THEN a.balance ELSE round(a.balance * coalesce((SELECT r.mid FROM exchange_rates r WHERE r.currency = a.currency
-                  AND r.effective_on <= :d ORDER BY r.effective_on DESC, r.id DESC LIMIT 1), 0), 2) END)
+        String held = """
+                (SELECT a.id, a.product_id, a.customer_id, a.currency, b.balance,
+                        CASE WHEN a.currency = 'RWF' THEN b.balance ELSE round(b.balance * coalesce((SELECT r.mid FROM exchange_rates r
+                          WHERE r.currency = a.currency AND r.effective_on <= :d ORDER BY r.effective_on DESC, r.id DESC LIMIT 1), 0), 2) END AS rwf
+                 FROM accounts a CROSS JOIN LATERAL (SELECT coalesce((SELECT e.balance_after FROM account_entries e WHERE e.account_id = a.id
+                          AND e.business_date <= :d ORDER BY e.id DESC LIMIT 1), 0) AS balance) b
+                 WHERE b.balance > 0) h
                 """;
+        out.put("as_of", d);
         out.put("by_product", jdbc.queryForList("""
-                SELECT p.code, p.name, p.line, a.currency, count(*) AS accounts, sum(a.balance) AS balance, sum(%s) AS balance_rwf
-                FROM accounts a JOIN products p ON p.id = a.product_id WHERE a.status IN ('ACTIVE', 'DORMANT') AND a.balance > 0
-                GROUP BY p.code, p.name, p.line, a.currency ORDER BY p.line, p.code
-                """.formatted(rwf), Map.of("d", d)));
+                SELECT p.code, p.name, p.line, h.currency, count(*) AS accounts, sum(h.balance) AS balance, sum(h.rwf) AS balance_rwf
+                FROM %s JOIN products p ON p.id = h.product_id GROUP BY p.code, p.name, p.line, h.currency ORDER BY p.line, p.code
+                """.formatted(held), Map.of("d", d)));
         out.put("by_size", jdbc.queryForList("""
                 SELECT band, count(*) AS accounts, sum(rwf) AS balance_rwf FROM (
-                    SELECT %s AS rwf, CASE WHEN %s < 1000000 THEN '1. below 1M' WHEN %s < 10000000 THEN '2. 1M to 10M'
-                                          WHEN %s < 100000000 THEN '3. 10M to 100M' ELSE '4. 100M and above' END AS band
-                    FROM accounts a WHERE a.status IN ('ACTIVE', 'DORMANT') AND a.balance > 0) x
+                    SELECT h.rwf, CASE WHEN h.rwf < 1000000 THEN '1. below 1M' WHEN h.rwf < 10000000 THEN '2. 1M to 10M'
+                                       WHEN h.rwf < 100000000 THEN '3. 10M to 100M' ELSE '4. 100M and above' END AS band FROM %s) x
                 GROUP BY band ORDER BY band
-                """.formatted(rwf, rwf, rwf, rwf), Map.of("d", d)));
+                """.formatted(held), Map.of("d", d)));
         List<Map<String, Object>> top = jdbc.queryForList("""
-                SELECT c.number, c.display_name AS customer, sum(%s) AS balance_rwf FROM accounts a JOIN customers c ON c.id = a.customer_id
-                WHERE a.status IN ('ACTIVE', 'DORMANT') AND a.balance > 0 GROUP BY c.number, c.display_name ORDER BY sum(%s) DESC LIMIT 20
-                """.formatted(rwf, rwf), Map.of("d", d));
-        BigDecimal total = jdbc.queryForObject("SELECT coalesce(sum(%s), 0) FROM accounts a WHERE a.status IN ('ACTIVE', 'DORMANT') AND a.balance > 0"
-                .formatted(rwf), Map.of("d", d), BigDecimal.class);
+                SELECT c.number, c.display_name AS customer, sum(h.rwf) AS balance_rwf FROM %s JOIN customers c ON c.id = h.customer_id
+                GROUP BY c.number, c.display_name ORDER BY sum(h.rwf) DESC LIMIT 20
+                """.formatted(held), Map.of("d", d));
+        BigDecimal total = jdbc.queryForObject("SELECT coalesce(sum(h.rwf), 0) FROM %s".formatted(held), Map.of("d", d), BigDecimal.class);
         List<Map<String, Object>> topRows = new ArrayList<>();
         for (Map<String, Object> r : top) {
             Map<String, Object> x = new LinkedHashMap<>(r);
@@ -187,7 +225,7 @@ public class BnrReturns {
         }
         out.put("top_depositors", topRows);
         out.put("total_rwf", total);
-        out.put("note", "Balances as they stand now; foreign currency at the mid rate of " + d + ".");
+        out.put("note", "Balances at the end of " + d + "; foreign currency at that day's mid rate.");
         return out;
     }
 

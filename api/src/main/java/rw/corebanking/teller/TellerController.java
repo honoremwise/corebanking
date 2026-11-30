@@ -26,20 +26,21 @@ public class TellerController {
         return tellers.desk(CurrentStaff.get());
     }
 
-    public record AmountIn(BigDecimal amount, String direction, BigDecimal counted) {}
+    public record AmountIn(BigDecimal amount, String direction, BigDecimal counted, String currency, Map<String, BigDecimal> foreign,
+                           Map<String, BigDecimal> foreignCounted) {}
 
     @PostMapping("/api/teller/till/open")
     @PreAuthorize("hasAuthority('teller.till')")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> open(@RequestBody AmountIn in) {
-        return Map.of("approval_id", tellers.requestOpen(in.amount(), CurrentStaff.get()));
+        return Map.of("approval_id", tellers.requestOpen(in.amount(), in.foreign(), CurrentStaff.get()));
     }
 
     @PostMapping("/api/teller/till/close")
     @PreAuthorize("hasAuthority('teller.till')")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> close(@RequestBody AmountIn in) {
-        return Map.of("approval_id", tellers.requestClose(in.counted(), CurrentStaff.get()));
+        return Map.of("approval_id", tellers.requestClose(in.counted(), in.foreignCounted(), CurrentStaff.get()));
     }
 
     @PostMapping("/api/teller/deposit")
@@ -60,6 +61,6 @@ public class TellerController {
     @PreAuthorize("hasAuthority('teller.vault')")
     @ResponseStatus(HttpStatus.CREATED)
     public Map<String, Object> vault(@RequestBody AmountIn in) {
-        return Map.of("approval_id", tellers.requestVault(in.direction(), in.amount(), CurrentStaff.get()));
+        return Map.of("approval_id", tellers.requestVault(in.direction(), in.amount(), in.currency(), CurrentStaff.get()));
     }
 }

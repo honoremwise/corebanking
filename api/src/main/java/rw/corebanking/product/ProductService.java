@@ -147,6 +147,22 @@ public class ProductService {
         return f.setScale(2, RoundingMode.HALF_UP);
     }
 
+    /**
+     * A charge on an account in {@code currency}: its flat amount, minimum and maximum are set in RWF and converted at
+     * the day's mid rate; the percentage applies to the amount in the account's currency. Returned in that currency.
+     */
+    public static BigDecimal feeIn(rw.corebanking.fx.Rates rates, String currency, Map<String, Object> c, BigDecimal on, java.time.LocalDate day) {
+        BigDecimal flat = (BigDecimal) c.get("flat_amount");
+        BigDecimal min = (BigDecimal) c.get("min_amount");
+        BigDecimal max = (BigDecimal) c.get("max_amount");
+        if (rates.foreign(currency)) {
+            flat = rates.fromBase(currency, flat, day);
+            min = rates.fromBase(currency, min, day);
+            max = rates.fromBase(currency, max, day);
+        }
+        return fee(flat, (BigDecimal) c.get("percent"), min, max, on);
+    }
+
     // ---- products --------------------------------------------------------------------------------------------
 
     @Transactional
@@ -180,12 +196,7 @@ public class ProductService {
             throw ApiException.invalid("gl_currency_mismatch", "balance_gl_code");
         }
         boolean foreign = !currency.equals(props.baseCurrency());
-        if (foreign && line.equals("FIXED_DEPOSIT")) {
-            throw ApiException.invalid("foreign_deposits_not_supported", "line");
-        }
-        if (foreign && in.chargeCodes() != null && !in.chargeCodes().isEmpty()) {
-            throw ApiException.invalid("no_charges_in_foreign_currency", "charge_codes");
-        }
+        // Foreign-currency products may be fixed deposits and carry charges (set in RWF, converted at the mid rate).
         String tierMethod = in.tierMethod() == null || in.tierMethod().isBlank() ? "NONE" : upper(in.tierMethod());
         if (!List.of("NONE", "LEVEL", "BAND").contains(tierMethod)) {
             throw ApiException.invalid("invalid", "tier_method");

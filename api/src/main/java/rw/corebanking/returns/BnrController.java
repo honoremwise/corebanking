@@ -31,8 +31,8 @@ public class BnrController {
 
     @GetMapping("/api/returns/loan-classification")
     @PreAuthorize("hasAuthority('returns.view')")
-    public Map<String, Object> loans() {
-        return returns.loanClassification();
+    public Map<String, Object> loans(@RequestParam(required = false) LocalDate date) {
+        return returns.loanClassification(asOf(date));
     }
 
     @GetMapping("/api/returns/large-exposures")

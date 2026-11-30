@@ -160,7 +160,7 @@ public class AccountJobs {
     public EndOfDayJob maturityJob() {
         return job("Fixed deposits", 20, (closing, next) -> {
             List<Map<String, Object>> due = jdbc.queryForList("""
-                    SELECT a.id, a.number, a.branch_id, a.balance, trunc(a.accrued_interest, 2) AS interest, a.maturity_date,
+                    SELECT a.id, a.number, a.branch_id, a.balance, a.currency, trunc(a.accrued_interest, 2) AS interest, a.maturity_date,
                            a.maturity_instruction, a.payout_account_id, p.interest_gl_id, p.term_days, p.interest_rate AS product_rate,
                            (SELECT status FROM accounts x WHERE x.id = a.payout_account_id) AS payout_status
                     FROM accounts a JOIN products p ON p.id = a.product_id
@@ -184,13 +184,18 @@ public class AccountJobs {
                 List<Leg> legs = new ArrayList<>();
                 List<GlLeg> gl = new ArrayList<>();
                 BigDecimal wht = BigDecimal.ZERO;
+                String ccy = ((String) d.get("currency")).trim();
+                BigDecimal whtBase = BigDecimal.ZERO;
                 if (interest.signum() > 0 && interestGl != null) {
                     wht = tax.on(id, interest);
                     legs.add(Leg.credit(id, interest.subtract(wht), "Interest to maturity " + d.get("maturity_date")
                             + (wht.signum() > 0 ? " (less " + Money.text(wht) + " withholding tax)" : "")));
-                    gl.add(new GlLeg(interestGl, interest, null, "Deposit interest " + d.get("number")));
-                    if (wht.signum() > 0) {
-                        gl.add(new GlLeg(tax.gl(), null, wht, "Withholding tax on deposit " + d.get("number")));
+                    // Interest expense and tax are RWF ledgers: a foreign deposit's interest is valued at the day's mid rate.
+                    BigDecimal grossBase = rates.toBase(ccy, interest, closing);
+                    whtBase = grossBase.subtract(rates.toBase(ccy, interest.subtract(wht), closing));
+                    gl.add(new GlLeg(interestGl, grossBase, null, "Deposit interest " + d.get("number")));
+                    if (whtBase.signum() > 0) {
+                        gl.add(new GlLeg(tax.gl(), null, whtBase, "Withholding tax on deposit " + d.get("number")));
                     }
                 }
                 BigDecimal netInterest = interest.subtract(wht);
@@ -198,7 +203,7 @@ public class AccountJobs {
                     if (!legs.isEmpty()) {
                         var e = ledger.book(new Booking("Deposit " + d.get("number") + " rolled over", "FDM", "DEPOSIT", null,
                                 (UUID) d.get("branch_id"), AccountLedger.SYSTEM, null, null, legs, gl, false, closing));
-                        tax.record(id, e.id(), closing, "RWF", interest, wht, wht);
+                        tax.record(id, e.id(), closing, ccy, interest, wht, whtBase);
                     }
                     LocalDate maturity = ((java.sql.Date) d.get("maturity_date")).toLocalDate();
                     jdbc.update("""
@@ -213,7 +218,7 @@ public class AccountJobs {
                     legs.add(Leg.credit((UUID) d.get("payout_account_id"), total, "Deposit " + d.get("number") + " matured"));
                     var e = ledger.book(new Booking("Deposit " + d.get("number") + " matured", "FDM", "DEPOSIT", null, (UUID) d.get("branch_id"),
                             AccountLedger.SYSTEM, null, null, legs, gl, false, closing));
-                    tax.record(id, e.id(), closing, "RWF", interest, wht, wht);
+                    tax.record(id, e.id(), closing, ccy, interest, wht, whtBase);
                     jdbc.update("UPDATE accounts SET status = 'CLOSED', closed_on = :d, accrued_interest = 0 WHERE id = :id",
                             new MapSqlParameterSource().addValue("d", closing).addValue("id", id));
                     paid++;
@@ -233,15 +238,15 @@ public class AccountJobs {
                     continue;
                 }
                 List<Map<String, Object>> due = jdbc.queryForList("""
-                        SELECT a.id, a.number, a.branch_id, a.balance, c.code, c.name, c.flat_amount, c.percent, c.min_amount, c.max_amount,
+                        SELECT a.id, a.number, a.branch_id, a.balance, a.currency, c.code, c.name, c.flat_amount, c.percent, c.min_amount, c.max_amount,
                                c.income_gl_id
                         FROM accounts a JOIN product_charges pc ON pc.product_id = a.product_id JOIN charges c ON c.id = pc.charge_id
                         WHERE a.status = 'ACTIVE' AND c.active AND c.kind = 'MONTHLY' ORDER BY a.id, c.code
                         """, Map.of());
                 for (Map<String, Object> c : due) {
                     BigDecimal balance = jdbc.queryForObject("SELECT balance FROM accounts WHERE id = :id", Map.of("id", c.get("id")), BigDecimal.class);
-                    BigDecimal fee = ProductService.fee((BigDecimal) c.get("flat_amount"), (BigDecimal) c.get("percent"),
-                            (BigDecimal) c.get("min_amount"), (BigDecimal) c.get("max_amount"), balance);
+                    String ccy = ((String) c.get("currency")).trim();
+                    BigDecimal fee = ProductService.feeIn(rates, ccy, c, balance, closing);
                     if (fee.signum() <= 0) {
                         continue;
                     }
@@ -254,7 +259,8 @@ public class AccountJobs {
                     ledger.book(new Booking(c.get("name") + " " + d.getMonth().toString().substring(0, 3) + " " + d.getYear(), "CHG", "CHARGE",
                             null, (UUID) c.get("branch_id"), AccountLedger.SYSTEM, null, null,
                             List.of(Leg.debit((UUID) c.get("id"), fee, c.get("name") + " (" + c.get("code") + ")")),
-                            List.of(new GlLeg((UUID) c.get("income_gl_id"), null, fee, c.get("name") + " " + c.get("number"))), false, closing));
+                            List.of(new GlLeg((UUID) c.get("income_gl_id"), null, rates.toBase(ccy, fee, closing), c.get("name") + " " + c.get("number"))),
+                            false, closing));
                     taken++;
                 }
             }

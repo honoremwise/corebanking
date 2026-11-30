@@ -106,8 +106,9 @@ export interface StatementLine {
 export interface Statement extends Account { from: string; to: string; opening_balance: string; closing_balance: string; entries: StatementLine[] }
 export interface Desk {
   till: { id: string; status: string; balance: string; opened_on: string | null; counted: string | null } | null;
-  movements: { kind: string; amount: string; created_at: string; ref: string; narrative: string }[];
+  movements: { kind: string; amount: string; currency: string; created_at: string; ref: string; narrative: string }[];
   vault: string | null; tills: { id: string; status: string; balance: string; opened_on: string | null; teller: string }[];
+  till_foreign: { currency: string; balance: string }[]; vault_foreign: { currency: string; balance: string }[];
 }
 export interface AuditLine { id: number; at: string; username: string | null; action: string; entity: string | null; entity_id: string | null; details: Record<string, unknown>; ip: string | null }
 
@@ -369,7 +370,7 @@ export interface Instalment {
 }
 export interface Loan extends LoanRow {
   customer_id: string; account_id: string; account_number: string; product_name: string; class_name: string; method: string; grace_months: number;
-  fee: string; deferred_fee: string; purpose: string; closed_on: string | null; due_now: string; payoff: string; schedule: Instalment[];
+  fee: string; deferred_fee: string; purpose: string; closed_on: string | null; due_now: string; payoff: string; suspended: string; schedule: Instalment[];
   events: { kind: string; amount: string; note: string | null; created_at: string; ref: string; business_date: string }[];
 }
 export interface Portfolio {

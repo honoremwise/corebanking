@@ -160,7 +160,8 @@ public class ReportController {
                 """, Map.of()));
         rows.addAll(jdbc.queryForList("""
                 SELECT g.code, g.name, CASE g.code WHEN '1400' THEN 'Loans outstanding' WHEN '1410' THEN 'Interest due on loans'
-                                                   WHEN '1490' THEN 'Provisions on loans' ELSE 'Loan fees not yet earned' END AS what,
+                                                   WHEN '1490' THEN 'Provisions on loans' WHEN '2460' THEN 'Interest in suspense'
+                                                   ELSE 'Loan fees not yet earned' END AS what,
                        coalesce((SELECT sum(CASE WHEN g.type = 'ASSET' AND g.code <> '1490' THEN l.debit - l.credit ELSE l.credit - l.debit END)
                                  FROM journal_lines l WHERE l.gl_account_id = g.id), 0) AS gl,
                        CASE g.code
@@ -168,8 +169,16 @@ public class ReportController {
                            WHEN '1410' THEN coalesce((SELECT sum(s.interest - s.paid_interest) FROM loan_schedule s JOIN loans x ON x.id = s.loan_id
                                                       WHERE s.interest_recognised AND x.status = 'ACTIVE'), 0)
                            WHEN '1490' THEN coalesce((SELECT sum(provision) FROM loans), 0)
+                           WHEN '2460' THEN coalesce((SELECT sum(s.suspended) FROM loan_schedule s), 0)
                            ELSE coalesce((SELECT sum(deferred_fee) FROM loans), 0) END AS sub_ledger
-                FROM gl_accounts g WHERE g.code IN ('1400', '1410', '1490', '2450') ORDER BY g.code
+                FROM gl_accounts g WHERE g.code IN ('1400', '1410', '1490', '2450', '2460') ORDER BY g.code
+                """, Map.of()));
+        rows.addAll(jdbc.queryForList("""
+                SELECT g.code, g.name, CASE WHEN g.code LIKE '1010-%' THEN 'Vault cash (' ELSE 'Till cash (' END || g.currency || ')' AS what,
+                       coalesce((SELECT sum(l.debit - l.credit) FROM journal_lines l WHERE l.gl_account_id = g.id), 0) AS gl,
+                       coalesce((SELECT sum(f.balance) FROM foreign_cash f WHERE f.currency = g.currency
+                                 AND f.holder = CASE WHEN g.code LIKE '1010-%' THEN 'VAULT' ELSE 'TILL' END), 0) AS sub_ledger
+                FROM gl_accounts g WHERE g.code LIKE '1010-%' OR g.code LIKE '1020-%' ORDER BY g.code
                 """, Map.of()));
         for (Map<String, Object> r : rows) {
             BigDecimal gl = (BigDecimal) r.get("gl");
