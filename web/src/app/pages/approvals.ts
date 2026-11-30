@@ -116,7 +116,8 @@ export class ApprovalsPage implements OnInit {
       LOAN_PRODUCT: 'Loan product', LOAN_CLASSES: 'Loan classes and provisions', LOAN_APPROVAL: 'Loan (approval disburses)', LOAN_WRITE_OFF: 'Loan write-off',
       OVERDRAFT: 'Overdraft', BANK_LIMITS: 'Bank limits', STANDING_ORDER: 'Standing order',
       FX_RATES: 'Exchange rates', FX_EXCHANGE: 'Currency exchange',
-      TAX_EXEMPTION: 'Withholding tax exemption', AML_RULES: 'AML rules' } as Record<string, string>)[kind] ?? kind;
+      TAX_EXEMPTION: 'Withholding tax exemption', AML_RULES: 'AML rules',
+      CHEQUE_PAYMENT: 'Cheque payment', CHEQUE_STOP_LIFT: 'Lifting a cheque stop' } as Record<string, string>)[kind] ?? kind;
   }
 
   changes(a: Approval): FieldChange[] {

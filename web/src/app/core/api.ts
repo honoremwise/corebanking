@@ -277,6 +277,22 @@ export class Api {
     return this.http.post<{ ref?: string; approval_id?: string; credited?: string; rate?: string }>('/api/fx/exchange', e);
   }
 
+  // Cheques
+  cheques(account: string): Observable<ChequeInfo> { return this.http.get<ChequeInfo>(`/api/accounts/${account}/cheques`); }
+  issueChequeBook(account: string, leaves: number): Observable<{ first_number: number; last_number: number }> {
+    return this.http.post<{ first_number: number; last_number: number }>(`/api/accounts/${account}/cheque-books`, { leaves });
+  }
+  stopCheques(account: string, from: number, to: number | null, reason: string): Observable<{ stopped: number }> {
+    return this.http.post<{ stopped: number }>(`/api/accounts/${account}/cheques/stop`, { from_number: from, to_number: to, reason });
+  }
+  liftStop(account: string, number: number, reason: string): Observable<{ approval_id: string }> {
+    return this.http.post<{ approval_id: string }>(`/api/accounts/${account}/cheques/lift`, { number, reason });
+  }
+  presentCheque(c: Record<string, unknown>): Observable<{ ref?: string; approval_id?: string; returned?: boolean; reason?: string }> {
+    return this.http.post<{ ref?: string; approval_id?: string; returned?: boolean; reason?: string }>('/api/cheques/present', c);
+  }
+  returnedCheques(): Observable<Record<string, unknown>[]> { return this.http.get<Record<string, unknown>[]>('/api/cheques/returned'); }
+
   // AML and KYC
   amlAlerts(status?: string): Observable<AmlAlert[]> { return this.http.get<AmlAlert[]>('/api/aml/alerts', { params: params({ status }) }); }
   decideAlert(id: string, d: Record<string, unknown>): Observable<unknown> { return this.http.post(`/api/aml/alerts/${id}/decide`, d); }
@@ -363,6 +379,10 @@ export interface OverdraftRow {
 export interface Currency { code: string; name: string; active: boolean; buy: string | null; mid: string | null; sell: string | null; effective_on: string | null }
 export interface RateRow { effective_on: string; buy: string; mid: string; sell: string; entered_by: string; approved_by: string; created_at: string }
 export interface FxQuote { from_currency: string; to_currency: string; amount: string; credited: string; rate: string }
+export interface ChequeInfo {
+  books: { id: string; first_number: number; last_number: number; issued_on: string; unused: number }[];
+  cheques: { number: number; status: string; amount: string | null; presented_on: string | null; reason: string | null; payee_account: string | null; ref: string | null }[];
+}
 export interface AmlAlert {
   id: string; number: string; rule: string; rule_name: string; business_date: string; amount: string; details: string; status: string;
   outcome_note: string | null; str_reference: string | null; decided_at: string | null; decided_by: string | null; customer_id: string;

@@ -54,11 +54,13 @@ public class Commands {
     private final rw.corebanking.account.AccountService accountService;
     private final rw.corebanking.account.AccountLedger accountLedger;
     private final rw.corebanking.loan.LoanService loans;
+    private final rw.corebanking.cheque.ChequeService cheques;
 
     public Commands(StaffService staffService, StaffRepository staff, NamedParameterJdbcTemplate jdbc, LedgerService ledger,
                     GlAccounts accounts, CustomerService customers, ApprovalService approvals,
                     rw.corebanking.account.AccountService accountService, rw.corebanking.account.AccountLedger accountLedger,
-                    rw.corebanking.loan.LoanService loans) {
+                    rw.corebanking.loan.LoanService loans, rw.corebanking.cheque.ChequeService cheques) {
+        this.cheques = cheques;
         this.staffService = staffService;
         this.staff = staff;
         this.jdbc = jdbc;
@@ -166,6 +168,10 @@ public class Commands {
         int lent = seedLoans();
         if (lent > 0) {
             System.out.println("Demo loans: 3 loan products, " + lent + " loans (disbursed, collected at close of business) and an overdraft.");
+        }
+        int extras = seedExtras();
+        if (extras > 0) {
+            System.out.println("Demo exchange rates (USD, EUR, GBP, KES), a dollar current account product, a standing order and a cheque book.");
         }
         System.out.println("Demo bank ready.");
         return 0;
@@ -309,13 +315,13 @@ public class Commands {
                 SELECT a.id, a.customer_id FROM accounts a JOIN products p ON p.id = a.product_id
                 WHERE p.code = 'CUR-STD' AND a.status = 'ACTIVE' ORDER BY a.number LIMIT 3
                 """, Map.of());
-        Object[][] demo = {{"SAL-LN", "3000000", 24, "Home improvement"}, {"BIZ-LN", "15000000", 12, "Stock for the shop"},
-                {"AGRI-LN", "1200000", 9, "Maize season inputs"}};
+        Object[][] demo = {{"SAL-LN", "3000000", 24, "Home improvement", "PERSONAL"}, {"BIZ-LN", "15000000", 12, "Stock for the shop", "TRADE"},
+                {"AGRI-LN", "1200000", 9, "Maize season inputs", "AGRICULTURE"}};
         int n = 0;
         for (int i = 0; i < current.size(); i++) {
             Object[] d = demo[i];
             Map<String, Object> applied = loans.apply(new rw.corebanking.loan.LoanService.ApplyIn((UUID) current.get(i).get("customer_id"),
-                    (String) d[0], (UUID) current.get(i).get("id"), new BigDecimal((String) d[1]), (Integer) d[2], (String) d[3]),
+                    (String) d[0], (UUID) current.get(i).get("id"), new BigDecimal((String) d[1]), (Integer) d[2], (String) d[3], (String) d[4]),
                     officer.get().principal());
             approvals.approve((UUID) applied.get("approval_id"), manager.get().principal());
             n++;
@@ -327,6 +333,47 @@ public class Commands {
                             WHERE p.code = 'CUR-STD' AND a.status = 'ACTIVE' ORDER BY a.number OFFSET 3 LIMIT 1)
                 """, Map.of("e", LocalDate.now().plusMonths(6)));
         return n;
+    }
+
+    /** Exchange rates, a USD product, a standing order and a cheque book, as if entered and approved. Only when there are no rates yet. */
+    public int seedExtras() {
+        Optional<Staff> maker = staff.byUsername("finance.maker");
+        Optional<Staff> checker = staff.byUsername("finance.checker");
+        Optional<Staff> officer = staff.byUsername("customer.service");
+        Optional<Staff> manager = staff.byUsername("branch.manager");
+        Integer rates = jdbc.queryForObject("SELECT count(*) FROM exchange_rates", Map.of(), Integer.class);
+        if (maker.isEmpty() || checker.isEmpty() || officer.isEmpty() || manager.isEmpty() || rates == null || rates > 0) {
+            return 0;
+        }
+        LocalDate today = jdbc.queryForObject("SELECT coalesce(max(business_date), current_date) FROM business_dates WHERE status <> 'CLOSED'",
+                Map.of(), LocalDate.class);
+        Object[][] fx = {{"USD", "1310", "1330", "1350"}, {"EUR", "1420", "1445", "1470"}, {"GBP", "1650", "1680", "1710"}, {"KES", "10.0", "10.3", "10.6"}};
+        for (Object[] r : fx) {
+            jdbc.update("""
+                    INSERT INTO exchange_rates (currency, effective_on, buy, mid, sell, created_by, approved_by) VALUES (:c, :d, :b, :m, :s, :by, :ok)
+                    """, new MapSqlParameterSource().addValue("c", r[0]).addValue("d", today).addValue("b", new BigDecimal((String) r[1]))
+                    .addValue("m", new BigDecimal((String) r[2])).addValue("s", new BigDecimal((String) r[3])).addValue("by", maker.get().id())
+                    .addValue("ok", checker.get().id()));
+        }
+        jdbc.update("""
+                INSERT INTO products (id, code, name, line, currency, balance_gl_id, interest_rate, capitalise, min_balance, min_opening, dormant_after_days)
+                SELECT gen_random_uuid(), 'CUR-USD', 'Dollar current account', 'CURRENT', 'USD', id, 0, 'NONE', 0, 0, 365 FROM gl_accounts WHERE code = '2010-USD'
+                ON CONFLICT (code) DO NOTHING
+                """, Map.of());
+        List<Map<String, Object>> pair = jdbc.queryForList("""
+                SELECT c.id AS cur, s.id AS sav FROM accounts c JOIN products cp ON cp.id = c.product_id
+                JOIN accounts s ON s.customer_id = c.customer_id JOIN products sp ON sp.id = s.product_id
+                WHERE cp.code = 'CUR-STD' AND sp.code = 'SAV-ORD' AND c.status = 'ACTIVE' AND s.status = 'ACTIVE' ORDER BY c.number LIMIT 1
+                """, Map.of());
+        if (!pair.isEmpty()) {
+            jdbc.update("""
+                    INSERT INTO standing_orders (id, from_account, to_account, amount, frequency, start_date, next_date, narrative, status, created_by, approved_by)
+                    VALUES (gen_random_uuid(), :f, :t, 50000, 'MONTHLY', :d, :d, 'Monthly savings (demo)', 'ACTIVE', :by, :ok)
+                    """, new MapSqlParameterSource().addValue("f", pair.get(0).get("cur")).addValue("t", pair.get(0).get("sav"))
+                    .addValue("d", today.plusDays(1)).addValue("by", officer.get().id()).addValue("ok", manager.get().id()));
+            cheques.issueBook((UUID) pair.get(0).get("cur"), 25, officer.get().principal());
+        }
+        return 1;
     }
 
     /** Easter Sunday (Gregorian calendar; the anonymous algorithm). */

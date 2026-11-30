@@ -31,6 +31,7 @@ import { ROLE_NAMES } from './core/text';
             <a routerLink="/accounts" routerLinkActive="on">Accounts</a>
             <a routerLink="/loans" routerLinkActive="on">Loans</a>
             <a routerLink="/overdrafts" routerLinkActive="on">Overdrafts and limits</a>
+            <a routerLink="/cheques" routerLinkActive="on">Cheques</a>
           }
           <a routerLink="/products" routerLinkActive="on">Products and charges</a>
           <a routerLink="/currencies" routerLinkActive="on">Currencies and rates</a>
@@ -45,6 +46,7 @@ import { ROLE_NAMES } from './core/text';
             <a routerLink="/journal" routerLinkActive="on">Journal</a>
             <a routerLink="/trial-balance" routerLinkActive="on">Trial balance</a>
             <a routerLink="/reports" routerLinkActive="on">Financial reports</a>
+            <a routerLink="/returns" routerLinkActive="on">BNR returns</a>
           }
           <a routerLink="/chart" routerLinkActive="on">Chart of accounts</a>
           @if (session.has('OPERATIONS', 'FINANCE', 'AUDITOR', 'ADMIN')) {

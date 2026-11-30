@@ -235,19 +235,27 @@ public class AccountService {
      * returns why it cannot be booked (nothing is booked then, and nothing is thrown, so the close carries on).
      */
     public String tryTransfer(UUID from, UUID to, BigDecimal amount, String narrative, LocalDate closing) {
+        return tryTransfer(from, to, amount, narrative, "TRF", AccountLedger.SYSTEM, null, closing).refused();
+    }
+
+    /** Why a transfer was not booked (null if it was), and its entry when it was. */
+    public record Tried(String refused, LedgerService.Entry entry) {}
+
+    /** As above, with the transaction code and the people who made and checked it (cheques). */
+    public Tried tryTransfer(UUID from, UUID to, BigDecimal amount, String narrative, String code, UUID maker, UUID checker, LocalDate closing) {
         Map<String, Object> a = one("SELECT status, restriction, currency FROM accounts WHERE id = :id", from);
         Map<String, Object> b = one("SELECT status, restriction, currency FROM accounts WHERE id = :id", to);
         if (!a.get("currency").equals(b.get("currency"))) {
-            return "currency_mismatch";
+            return new Tried("currency_mismatch", null);
         }
         if (!"ACTIVE".equals(a.get("status"))) {
-            return "account_not_active";
+            return new Tried("account_not_active", null);
         }
         if (!"ACTIVE".equals(b.get("status")) && !"DORMANT".equals(b.get("status"))) {
-            return "beneficiary_not_active";
+            return new Tried("beneficiary_not_active", null);
         }
         if (List.of("NO_DEBITS", "ALL").contains((String) a.get("restriction")) || List.of("NO_CREDITS", "ALL").contains((String) b.get("restriction"))) {
-            return "account_restricted";
+            return new Tried("account_restricted", null);
         }
         BigDecimal fees = BigDecimal.ZERO;
         for (Map<String, Object> c : charges(from, "TRANSFER_OUT")) {
@@ -255,17 +263,17 @@ public class AccountService {
                     (BigDecimal) c.get("min_amount"), (BigDecimal) c.get("max_amount"), amount));
         }
         if (ledger.available(from).compareTo(amount.add(fees)) < 0) {
-            return "insufficient_funds";
+            return new Tried("insufficient_funds", null);
         }
-        bookTransfer(from, to, amount, narrative, AccountLedger.SYSTEM, null, closing);
-        return null;
+        return new Tried(null, bookTransfer(from, to, amount, narrative, maker, checker, closing, code));
     }
 
     private LedgerService.Entry bookTransfer(UUID from, UUID to, BigDecimal amount, String narrative, UUID maker, UUID checker) {
-        return bookTransfer(from, to, amount, narrative, maker, checker, null);
+        return bookTransfer(from, to, amount, narrative, maker, checker, null, "TRF");
     }
 
-    private LedgerService.Entry bookTransfer(UUID from, UUID to, BigDecimal amount, String narrative, UUID maker, UUID checker, LocalDate closing) {
+    private LedgerService.Entry bookTransfer(UUID from, UUID to, BigDecimal amount, String narrative, UUID maker, UUID checker, LocalDate closing,
+                                             String code) {
         List<Leg> legs = new ArrayList<>(List.of(Leg.debit(from, amount, narrative + " to " + format(number(to))),
                 Leg.credit(to, amount, narrative + " from " + format(number(from)))));
         List<GlLeg> gl = new ArrayList<>();
@@ -278,7 +286,7 @@ public class AccountService {
             }
         }
         Map<String, Object> branch = one("SELECT branch_id FROM accounts WHERE id = :id", from);
-        return ledger.book(new Booking(narrative, "TRF", "TRANSFER", null, (UUID) branch.get("branch_id"), maker, checker, null,
+        return ledger.book(new Booking(narrative, code, "TRANSFER", null, (UUID) branch.get("branch_id"), maker, checker, null,
                 legs, gl, true, closing));
     }
 
