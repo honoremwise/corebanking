@@ -63,8 +63,9 @@ class LoanProductTest extends AccountTestSupport {
                 Map.of("code", "LOSS", "min_days_past_due", 180, "provision_percent", "100"));
         String code = "SME-" + suffix;
         Map<String, Object> product = new HashMap<>(Map.of("code", code, "name", "SME loan", "method", "ANNUITY", "interest_rate", "12",
-                "min_amount", "100000", "max_amount", "50000000", "min_term", 1, "max_term", 60, "fee_percent", "0",
-                "gls", Map.of("loans", income), "classes", classes));
+                "min_amount", "100000", "max_amount", "50000000", "min_term", 1, "max_term", 60, "fee_percent", "0"));
+        product.put("gls", Map.of("loans", income));
+        product.put("classes", classes);
         postAs(finance, "/api/loan-products", product).andExpect(jsonPath("$.code").value("wrong_gl_type_asset"));
         product.put("gls", Map.of("loans", loans, "interest_income", income, "provision", provisions));
         approve(finance2, ok(postAs(finance, "/api/loan-products", product)));
