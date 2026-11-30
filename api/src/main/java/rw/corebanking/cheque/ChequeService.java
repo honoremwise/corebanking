@@ -62,8 +62,10 @@ public class ChequeService {
         if (!"ACTIVE".equals(a.get("status"))) {
             throw ApiException.conflict("account_not_active");
         }
-        Long first = jdbc.queryForObject("SELECT nextval('cheque_number_seq')", Map.of(), Long.class);
-        jdbc.queryForObject("SELECT setval('cheque_number_seq', :v)", Map.of("v", first + n - 1), Long.class);
+        // One book at a time (a transaction lock), so its leaves are consecutive numbers from the sequence.
+        jdbc.queryForObject("SELECT pg_advisory_xact_lock(724301)::text", Map.of(), String.class);
+        Long first = jdbc.queryForList("SELECT nextval('cheque_number_seq') FROM generate_series(1, :n)", Map.of("n", n), Long.class)
+                .stream().min(Long::compare).orElseThrow();
         UUID book = UUID.randomUUID();
         int from = first.intValue();
         int to = from + n - 1;
