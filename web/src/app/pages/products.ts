@@ -10,6 +10,7 @@ const LINES: Record<string, string> = { CURRENT: 'Current account', SAVINGS: 'Sa
 interface ProductForm {
   id?: string; code: string; name: string; line: string; balance_gl_code: string; interest_gl_code: string; interest_rate: string;
   capitalise: string; min_balance: string; min_opening: string; dormant_after_days: string; term_days: string; charge_codes: Set<string>; status: string;
+  currency: string;
 }
 interface ChargeForm {
   id?: string; code: string; name: string; kind: string; event: string; flat_amount: string; percent: string; min_amount: string;
@@ -39,8 +40,10 @@ interface ChargeForm {
             <label class="wide-2">Name<input name="pname" [(ngModel)]="f.name" maxlength="120" required></label>
             <label>Product line<select name="pline" [(ngModel)]="f.line" [disabled]="!!f.id" (ngModelChange)="lineChanged(f)">
               @for (l of lines; track l[0]) { <option [value]="l[0]">{{ l[1] }}</option> }</select></label>
+            <label>Currency<select name="pccy" [(ngModel)]="f.currency" [disabled]="!!f.id">
+              @for (c of currencies(); track c) { <option [value]="c">{{ c }}</option> }</select></label>
             <label>Balances GL (liability, system only)<select name="pbgl" [(ngModel)]="f.balance_gl_code" required>
-              <option value="">Choose…</option>@for (g of gls('LIABILITY', true); track g.id) { <option [value]="g.code">{{ g.code }} · {{ g.name }}</option> }</select></label>
+              <option value="">Choose…</option>@for (g of gls('LIABILITY', true, f.currency); track g.id) { <option [value]="g.code">{{ g.code }} · {{ g.name }}</option> }</select></label>
             <label>Interest rate (% a year)<input name="prate" class="num" [(ngModel)]="f.interest_rate" inputmode="decimal"></label>
             <label>Interest expense GL<select name="pigl" [(ngModel)]="f.interest_gl_code">
               <option value="">None</option>@for (g of gls('EXPENSE', false); track g.id) { <option [value]="g.code">{{ g.code }} · {{ g.name }}</option> }</select></label>
@@ -132,6 +135,7 @@ export class ProductsPage implements OnInit {
   readonly products = signal<Product[]>([]);
   readonly charges = signal<Charge[]>([]);
   readonly glAccounts = signal<GlAccount[]>([]);
+  readonly currencies = signal<string[]>(['RWF']);
   readonly pf = signal<ProductForm | null>(null);
   readonly cf = signal<ChargeForm | null>(null);
   readonly error = signal<string | null>(null);
@@ -145,6 +149,7 @@ export class ProductsPage implements OnInit {
   ngOnInit(): void {
     this.load();
     this.api.glAccounts().subscribe((g) => this.glAccounts.set(g));
+    this.api.currencies().subscribe((c) => this.currencies.set(c.filter((x) => x.active).map((x) => x.code)));
   }
 
   load(): void {
@@ -152,8 +157,9 @@ export class ProductsPage implements OnInit {
     this.api.charges().subscribe((c) => this.charges.set(c));
   }
 
-  gls(type: string, systemOnly: boolean): GlAccount[] {
-    return this.glAccounts().filter((g) => g.type === type && g.postable && g.active && (!systemOnly || !g.manual_posting));
+  gls(type: string, systemOnly: boolean, currency?: string): GlAccount[] {
+    return this.glAccounts().filter((g) => g.type === type && g.postable && g.active && (!systemOnly || !g.manual_posting)
+      && (!currency || g.currency.trim() === currency));
   }
 
   lineName(l: string): string {
@@ -167,7 +173,7 @@ export class ProductsPage implements OnInit {
   newProduct(): void {
     this.cf.set(null);
     this.pf.set({ code: '', name: '', line: 'SAVINGS', balance_gl_code: '', interest_gl_code: '', interest_rate: '0', capitalise: 'MONTHLY',
-      min_balance: '0', min_opening: '0', dormant_after_days: '365', term_days: '', charge_codes: new Set(), status: 'ACTIVE' });
+      min_balance: '0', min_opening: '0', dormant_after_days: '365', term_days: '', charge_codes: new Set(), status: 'ACTIVE', currency: 'RWF' });
   }
 
   editProduct(p: Product): void {
@@ -175,7 +181,7 @@ export class ProductsPage implements OnInit {
     this.pf.set({ id: p.id, code: p.code, name: p.name, line: p.line, balance_gl_code: p.balance_gl_code, interest_gl_code: p.interest_gl_code ?? '',
       interest_rate: String(Number(p.interest_rate)), capitalise: p.capitalise, min_balance: String(Number(p.min_balance)),
       min_opening: String(Number(p.min_opening)), dormant_after_days: p.dormant_after_days ? String(p.dormant_after_days) : '',
-      term_days: p.term_days ? String(p.term_days) : '', charge_codes: new Set(p.charge_codes), status: p.status });
+      term_days: p.term_days ? String(p.term_days) : '', charge_codes: new Set(p.charge_codes), status: p.status, currency: p.currency });
   }
 
   lineChanged(f: ProductForm): void {
@@ -205,7 +211,7 @@ export class ProductsPage implements OnInit {
       code: f.code, name: f.name, line: f.line, balance_gl_code: f.balance_gl_code, interest_gl_code: f.interest_gl_code || null,
       interest_rate: n(f.interest_rate) ?? '0', capitalise: f.capitalise, min_balance: n(f.min_balance), min_opening: n(f.min_opening),
       dormant_after_days: f.line === 'FIXED_DEPOSIT' ? null : n(f.dormant_after_days), term_days: f.line === 'FIXED_DEPOSIT' ? n(f.term_days) : null,
-      charge_codes: f.line === 'FIXED_DEPOSIT' ? [] : [...f.charge_codes], status: f.status,
+      charge_codes: f.line === 'FIXED_DEPOSIT' ? [] : [...f.charge_codes], status: f.status, currency: f.currency,
     }, f.id), () => this.pf.set(null));
   }
 

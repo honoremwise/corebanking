@@ -50,9 +50,11 @@ public class AccountService {
     private final ApprovalService approvals;
     private final BusinessDateService days;
     private final AuditService audit;
+    private final rw.corebanking.fx.Rates rates;
 
     public AccountService(NamedParameterJdbcTemplate jdbc, AccountLedger ledger, LedgerService journal, ApprovalService approvals,
-                          BusinessDateService days, AuditService audit) {
+                          BusinessDateService days, AuditService audit, rw.corebanking.fx.Rates rates) {
+        this.rates = rates;
         this.jdbc = jdbc;
         this.ledger = ledger;
         this.journal = journal;
@@ -213,15 +215,55 @@ public class AccountService {
         if (from.equals(to)) {
             throw ApiException.invalid("same_account", "to_account_id");
         }
+        java.util.Set<String> currencies = new java.util.HashSet<>();
         for (UUID id : List.of(from, to)) {
-            Map<String, Object> a = one("SELECT a.status, p.line FROM accounts a JOIN products p ON p.id = a.product_id WHERE a.id = :id", id);
+            Map<String, Object> a = one("SELECT a.status, a.currency, p.line FROM accounts a JOIN products p ON p.id = a.product_id WHERE a.id = :id", id);
             if ("FIXED_DEPOSIT".equals(a.get("line"))) {
                 throw ApiException.invalid("not_for_fixed_deposits", id.equals(from) ? "from_account_id" : "to_account_id");
             }
+            currencies.add(((String) a.get("currency")).trim());
+        }
+        if (currencies.size() > 1) {
+            throw ApiException.invalid("use_currency_exchange", "to_account_id");
         }
     }
 
+    /**
+     * For close-of-business jobs (standing orders): books the transfer with its charges on the day being closed, or
+     * returns why it cannot be booked (nothing is booked then, and nothing is thrown, so the close carries on).
+     */
+    public String tryTransfer(UUID from, UUID to, BigDecimal amount, String narrative, LocalDate closing) {
+        Map<String, Object> a = one("SELECT status, restriction, currency FROM accounts WHERE id = :id", from);
+        Map<String, Object> b = one("SELECT status, restriction, currency FROM accounts WHERE id = :id", to);
+        if (!a.get("currency").equals(b.get("currency"))) {
+            return "currency_mismatch";
+        }
+        if (!"ACTIVE".equals(a.get("status"))) {
+            return "account_not_active";
+        }
+        if (!"ACTIVE".equals(b.get("status")) && !"DORMANT".equals(b.get("status"))) {
+            return "beneficiary_not_active";
+        }
+        if (List.of("NO_DEBITS", "ALL").contains((String) a.get("restriction")) || List.of("NO_CREDITS", "ALL").contains((String) b.get("restriction"))) {
+            return "account_restricted";
+        }
+        BigDecimal fees = BigDecimal.ZERO;
+        for (Map<String, Object> c : charges(from, "TRANSFER_OUT")) {
+            fees = fees.add(ProductService.fee((BigDecimal) c.get("flat_amount"), (BigDecimal) c.get("percent"),
+                    (BigDecimal) c.get("min_amount"), (BigDecimal) c.get("max_amount"), amount));
+        }
+        if (ledger.available(from).compareTo(amount.add(fees)) < 0) {
+            return "insufficient_funds";
+        }
+        bookTransfer(from, to, amount, narrative, AccountLedger.SYSTEM, null, closing);
+        return null;
+    }
+
     private LedgerService.Entry bookTransfer(UUID from, UUID to, BigDecimal amount, String narrative, UUID maker, UUID checker) {
+        return bookTransfer(from, to, amount, narrative, maker, checker, null);
+    }
+
+    private LedgerService.Entry bookTransfer(UUID from, UUID to, BigDecimal amount, String narrative, UUID maker, UUID checker, LocalDate closing) {
         List<Leg> legs = new ArrayList<>(List.of(Leg.debit(from, amount, narrative + " to " + format(number(to))),
                 Leg.credit(to, amount, narrative + " from " + format(number(from)))));
         List<GlLeg> gl = new ArrayList<>();
@@ -235,7 +277,7 @@ public class AccountService {
         }
         Map<String, Object> branch = one("SELECT branch_id FROM accounts WHERE id = :id", from);
         return ledger.book(new Booking(narrative, "TRF", "TRANSFER", null, (UUID) branch.get("branch_id"), maker, checker, null,
-                legs, gl, true, null));
+                legs, gl, true, closing));
     }
 
     /** The active charges of an account's product for an event (TRANSFER_OUT, WITHDRAWAL) or MONTHLY. */
@@ -364,6 +406,11 @@ public class AccountService {
         }
         if (transferTo != null) {
             ownAccount(transferTo, (UUID) a.get("customer_id"), "transfer_to");
+            String c1 = jdbc.queryForObject("SELECT currency FROM accounts WHERE id = :id", Map.of("id", account), String.class);
+            String c2 = jdbc.queryForObject("SELECT currency FROM accounts WHERE id = :id", Map.of("id", transferTo), String.class);
+            if (!c1.equals(c2)) {
+                throw ApiException.invalid("use_currency_exchange", "transfer_to");
+            }
             if (transferTo.equals(account)) {
                 throw ApiException.invalid("same_account", "transfer_to");
             }
@@ -389,7 +436,8 @@ public class AccountService {
         if (interest.signum() > 0 && p0.get("interest_gl_id") != null) {
             ledger.book(new Booking("Interest to closure of " + format((String) a.get("number")), "INT", "INTEREST", null,
                     (UUID) a.get("branch_id"), maker, checker.id(), null, List.of(Leg.credit(id, interest, null)),
-                    List.of(new GlLeg((UUID) p0.get("interest_gl_id"), interest, null, null)), false, null));
+                    List.of(new GlLeg((UUID) p0.get("interest_gl_id"), rates.toBase(((String) a.get("currency")).trim(), interest, null), null, null)),
+                    false, null));
         }
         BigDecimal balance = jdbc.queryForObject("SELECT balance FROM accounts WHERE id = :id", Map.of("id", id), BigDecimal.class);
         if (balance.signum() > 0) {

@@ -293,8 +293,14 @@ public class TellerService {
 
     private UUID accountId(String number) {
         String n = number == null ? "" : number.replaceAll("\\D", "");
-        return jdbc.query("SELECT id FROM accounts WHERE number = :n", Map.of("n", n), (rs, i) -> rs.getObject(1, UUID.class)).stream().findFirst()
-                .orElseThrow(() -> new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "unknown_account_number", "account_number"));
+        List<Map<String, Object>> found = jdbc.queryForList("SELECT id, currency FROM accounts WHERE number = :n", Map.of("n", n));
+        if (found.isEmpty()) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "unknown_account_number", "account_number");
+        }
+        if (!"RWF".equals(((String) found.get(0).get("currency")).trim())) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "cash_in_rwf_only", "account_number");
+        }
+        return (UUID) found.get(0).get("id");
     }
 
     /** The teller's till (if any), today's cash movements on it, and the branch's vault. */

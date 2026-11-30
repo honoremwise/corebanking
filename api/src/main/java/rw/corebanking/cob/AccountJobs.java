@@ -40,11 +40,13 @@ public class AccountJobs {
     private final NamedParameterJdbcTemplate jdbc;
     private final AccountLedger ledger;
     private final AuditService audit;
+    private final rw.corebanking.fx.Rates rates;
 
-    public AccountJobs(NamedParameterJdbcTemplate jdbc, AccountLedger ledger, AuditService audit) {
+    public AccountJobs(NamedParameterJdbcTemplate jdbc, AccountLedger ledger, AuditService audit, rw.corebanking.fx.Rates rates) {
         this.jdbc = jdbc;
         this.ledger = ledger;
         this.audit = audit;
+        this.rates = rates;
     }
 
     static boolean monthEnd(LocalDate d) {
@@ -105,7 +107,7 @@ public class AccountJobs {
     /** Month end: each monthly product's interest so far is added to its accounts (whole francs and cents; the rest carries on). */
     private int capitalise(LocalDate closing, LocalDate monthEnd) {
         List<Map<String, Object>> products = jdbc.queryForList(
-                "SELECT id, interest_gl_id, code FROM products WHERE capitalise = 'MONTHLY' AND interest_gl_id IS NOT NULL", Map.of());
+                "SELECT id, interest_gl_id, code, currency FROM products WHERE capitalise = 'MONTHLY' AND interest_gl_id IS NOT NULL", Map.of());
         int n = 0;
         for (Map<String, Object> p : products) {
             List<Map<String, Object>> due = jdbc.queryForList("""
@@ -123,7 +125,8 @@ public class AccountJobs {
                 }
                 ledger.book(new Booking("Interest to " + monthEnd + " (" + p.get("code") + ")", "INT", "INTEREST", null,
                         (UUID) chunk.get(0).get("branch_id"), AccountLedger.SYSTEM, null, null, legs,
-                        List.of(new GlLeg((UUID) p.get("interest_gl_id"), total, null, null)), false, closing));
+                        List.of(new GlLeg((UUID) p.get("interest_gl_id"), rates.toBase(((String) p.get("currency")).trim(), total, closing), null, null)),
+                        false, closing));
                 for (Map<String, Object> a : chunk) {
                     jdbc.update("UPDATE accounts SET accrued_interest = accrued_interest - :x WHERE id = :id",
                             new MapSqlParameterSource().addValue("x", a.get("amount")).addValue("id", a.get("id")));

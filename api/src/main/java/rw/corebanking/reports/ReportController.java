@@ -79,11 +79,18 @@ public class ReportController {
     @PreAuthorize("hasAnyRole('FINANCE', 'AUDITOR')")
     public Map<String, Object> balanceSheet(@RequestParam(required = false) LocalDate date) {
         LocalDate asOf = date == null ? days.current().date() : date;
+        // Foreign-currency accounts are shown in RWF at the mid rate in force on the day (and in their own currency).
         List<Map<String, Object>> rows = jdbc.queryForList("""
-                SELECT a.code, a.name, a.type, coalesce(sum(CASE WHEN a.type IN ('ASSET', 'EXPENSE') THEN l.debit - l.credit ELSE l.credit - l.debit END), 0) AS balance
-                FROM gl_accounts a LEFT JOIN journal_lines l ON l.gl_account_id = a.id
-                     AND l.entry_id IN (SELECT id FROM journal_entries WHERE business_date <= :d)
-                WHERE a.postable GROUP BY a.id ORDER BY a.code
+                SELECT b.code, b.name, b.type, b.currency, b.own_balance,
+                       CASE WHEN b.currency = 'RWF' THEN b.own_balance
+                            ELSE round(b.own_balance * coalesce((SELECT r.mid FROM exchange_rates r WHERE r.currency = b.currency AND r.effective_on <= :d
+                                                                 ORDER BY r.effective_on DESC, r.id DESC LIMIT 1), 0), 2) END AS balance
+                FROM (SELECT a.code, a.name, a.type, a.currency,
+                             coalesce(sum(CASE WHEN a.type IN ('ASSET', 'EXPENSE') THEN l.debit - l.credit ELSE l.credit - l.debit END), 0) AS own_balance
+                      FROM gl_accounts a LEFT JOIN journal_lines l ON l.gl_account_id = a.id
+                           AND l.entry_id IN (SELECT id FROM journal_entries WHERE business_date <= :d)
+                      WHERE a.postable GROUP BY a.id) b
+                ORDER BY b.code
                 """, Map.of("d", asOf));
         Map<String, BigDecimal> totals = new LinkedHashMap<>();
         for (Map<String, Object> r : rows) {

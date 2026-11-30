@@ -52,7 +52,7 @@ public class ProductService {
 
     public record ProductIn(String code, String name, String line, String balanceGlCode, String interestGlCode,
                             BigDecimal interestRate, String capitalise, BigDecimal minBalance, BigDecimal minOpening,
-                            Integer dormantAfterDays, Integer termDays, List<String> chargeCodes, String status) {}
+                            Integer dormantAfterDays, Integer termDays, List<String> chargeCodes, String status, String currency) {}
 
     // ---- charges ---------------------------------------------------------------------------------------------
 
@@ -162,6 +162,27 @@ public class ProductService {
             throw ApiException.conflict("code_taken");
         }
         UUID balanceGl = gl(in.balanceGlCode(), "LIABILITY", "balance_gl_code", true);
+        String currency = in.currency() == null || in.currency().isBlank() ? props.baseCurrency() : upper(in.currency());
+        if (!exists("SELECT count(*) FROM currencies WHERE code = :c AND active", currency)) {
+            throw ApiException.invalid("unknown_currency", "currency");
+        }
+        if (id != null) {
+            String was = jdbc.queryForObject("SELECT currency FROM products WHERE id = :id", Map.of("id", id), String.class);
+            if (!currency.equals(was.trim())) {
+                throw ApiException.invalid("currency_cannot_change", "currency");
+            }
+        }
+        String glCurrency = jdbc.queryForObject("SELECT currency FROM gl_accounts WHERE id = :id", Map.of("id", balanceGl), String.class);
+        if (!currency.equals(glCurrency.trim())) {
+            throw ApiException.invalid("gl_currency_mismatch", "balance_gl_code");
+        }
+        boolean foreign = !currency.equals(props.baseCurrency());
+        if (foreign && line.equals("FIXED_DEPOSIT")) {
+            throw ApiException.invalid("foreign_deposits_not_supported", "line");
+        }
+        if (foreign && in.chargeCodes() != null && !in.chargeCodes().isEmpty()) {
+            throw ApiException.invalid("no_charges_in_foreign_currency", "charge_codes");
+        }
         BigDecimal rate = in.interestRate() == null ? BigDecimal.ZERO : in.interestRate();
         if (rate.signum() < 0 || rate.compareTo(new BigDecimal("100")) > 0 || rate.stripTrailingZeros().scale() > 4) {
             throw ApiException.invalid("invalid_rate", "interest_rate");
@@ -196,7 +217,7 @@ public class ProductService {
         p.put("code", code);
         p.put("name", required(in.name(), "name"));
         p.put("line", line);
-        p.put("currency", props.baseCurrency());
+        p.put("currency", currency);
         p.put("balance_gl_id", balanceGl.toString());
         p.put("balance_gl_code", in.balanceGlCode().trim());
         p.put("interest_gl_id", interestGl == null ? null : interestGl.toString());
@@ -211,7 +232,7 @@ public class ProductService {
         p.put("charge_ids", chargeIds);
         p.put("status", status);
         String summary = (id == null ? "New product " : "Change to product ") + code + ": " + p.get("name") + " · " + line.toLowerCase(Locale.ROOT)
-                .replace('_', ' ') + " · " + rate.stripTrailingZeros().toPlainString() + "% a year";
+                .replace('_', ' ') + " · " + currency + " · " + rate.stripTrailingZeros().toPlainString() + "% a year";
         return approvals.create(PRODUCT_KIND, summary.length() > 300 ? summary.substring(0, 300) : summary, p, maker);
     }
 

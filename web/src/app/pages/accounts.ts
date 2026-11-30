@@ -2,7 +2,7 @@ import { Component, OnInit, computed, inject, input, signal } from '@angular/cor
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { Observable } from 'rxjs';
-import { Account, AccountRow, Api, Product, Statement, problem } from '../core/api';
+import { Account, AccountRow, Api, FxQuote, Product, StandingOrder, Statement, problem } from '../core/api';
 import { Session } from '../core/session';
 import { amount, message } from '../core/text';
 
@@ -154,7 +154,7 @@ export class OpenAccountPage implements OnInit {
 
 // ---------------------------------------------------------------------------------------------------------------
 
-type Panel = 'transfer' | 'hold' | 'restriction' | 'close' | 'reactivate' | null;
+type Panel = 'transfer' | 'hold' | 'restriction' | 'close' | 'reactivate' | 'order' | 'exchange' | null;
 
 @Component({
   selector: 'cb-account',
@@ -207,10 +207,12 @@ type Panel = 'transfer' | 'hold' | 'restriction' | 'close' | 'reactivate' | null
 
       @if (canAct() && (a.status === 'ACTIVE' || a.status === 'DORMANT')) {
         <div class="row" style="margin-bottom:12px">
-          @if (a.line !== 'FIXED_DEPOSIT' && a.status === 'ACTIVE') { <button class="btn" type="button" (click)="open('transfer')">Transfer</button> }
+          @if (a.line !== 'FIXED_DEPOSIT' && a.status === 'ACTIVE') { <button class="btn" type="button" (click)="open('transfer')">Transfer</button>
+            <button class="btn ghost" type="button" (click)="open('exchange')">Currency exchange</button> }
           @if (canService()) {
             <button class="btn ghost" type="button" (click)="open('hold')">Place a hold</button>
             <button class="btn ghost" type="button" (click)="open('restriction')">Posting restriction</button>
+            @if (a.line !== 'FIXED_DEPOSIT' && a.status === 'ACTIVE') { <button class="btn ghost" type="button" (click)="open('order')">Standing order</button> }
             @if (a.status === 'DORMANT') { <button class="btn ghost" type="button" (click)="open('reactivate')">Reactivate</button> }
             @if (a.line !== 'FIXED_DEPOSIT') { <button class="btn ghost" type="button" (click)="open('close')">Close the account</button> }
           }
@@ -268,6 +270,43 @@ type Panel = 'transfer' | 'hold' | 'restriction' | 'close' | 'reactivate' | null
         </form>
       }
 
+      @if (panel() === 'exchange') {
+        <form class="sheet grid" (ngSubmit)="exchange()">
+          <label>To account (another currency)<select name="fxto" [(ngModel)]="fxTo" required><option value="">Choose…</option>
+            @for (o of others(); track o.id) { @if (o.currency !== a.currency) { <option [value]="o.id">{{ num(o.number) }} · {{ o.currency }} · {{ o.product_name }}</option> } }</select></label>
+          <label>Amount ({{ a.currency }})<input name="fxamt" class="num" [(ngModel)]="fxAmt" inputmode="decimal" required></label>
+          <div class="wide row"><button class="btn ghost" type="button" (click)="quote()" [disabled]="!fxTo || !fxAmt">Show the rate</button>
+            @if (fxQuote(); as q) { <span class="small">{{ fmt(q.amount) }} {{ q.from_currency }} → <b>{{ fmt(q.credited) }} {{ q.to_currency }}</b> at {{ q.rate }}</span> }</div>
+          <p class="wide muted small">The bank buys at its buy rate and sells at its sell rate. Above the transfer limit, a branch manager approves.</p>
+          <div class="wide actions"><button class="btn ghost" type="button" (click)="panel.set(null)">Cancel</button><button class="btn" type="submit" [disabled]="busy()">Exchange</button></div>
+        </form>
+      }
+      @if (panel() === 'order') {
+        <form class="sheet grid" (ngSubmit)="newOrder()">
+          <label>To account number<input name="soto" class="ref" [(ngModel)]="soTo" required placeholder="1000 0000 0012"></label>
+          <label>Amount (RWF)<input name="soamt" class="num" [(ngModel)]="soAmt" inputmode="decimal" required></label>
+          <label>Every<select name="sofreq" [(ngModel)]="soFreq"><option value="WEEKLY">Week</option><option value="MONTHLY">Month</option>
+            <option value="QUARTERLY">Quarter</option><option value="YEARLY">Year</option></select></label>
+          <label>First payment<input name="sostart" type="date" [(ngModel)]="soStart" required></label>
+          <label>Last payment (optional)<input name="soend" type="date" [(ngModel)]="soEnd"></label>
+          <label>Narrative<input name="sonarr" [(ngModel)]="soNarr" maxlength="140"></label>
+          <p class="wide muted small">Paid at close of business on (or after) each date, with transfer charges. If funds are short it is tried for three days. A branch manager approves.</p>
+          <div class="wide actions"><button class="btn ghost" type="button" (click)="panel.set(null)">Cancel</button><button class="btn" type="submit" [disabled]="busy()">Send for approval</button></div>
+        </form>
+      }
+      @if (orders().length) {
+        <h2>Standing orders</h2>
+        <div class="table-wrap" style="margin-bottom:16px"><table>
+          <thead><tr><th>From</th><th>To</th><th class="num">Amount</th><th>Every</th><th>Next</th><th>Status</th><th>Last attempt</th><th></th></tr></thead>
+          <tbody>@for (o of orders(); track o.id) {
+            <tr><td class="ref small">{{ num(o.from_number) }}</td><td class="ref small">{{ num(o.to_number) }} <span class="muted">{{ o.beneficiary }}</span></td>
+              <td class="num">{{ fmt(o.amount) }}</td><td>{{ o.frequency.toLowerCase() }}</td><td class="nowrap">{{ o.next_date }}</td>
+              <td>{{ o.status }}@if (o.failed_since) { <span class="tag bad">short since {{ o.failed_since }}</span> }</td>
+              <td class="small">{{ o.last_outcome === 'PAID' ? 'Paid' : (o.last_outcome ?? '') }}</td>
+              <td>@if (canService() && o.status === 'ACTIVE') { <button class="btn ghost small" type="button" (click)="cancelOrder(o.id)">Cancel</button> }</td></tr>
+          }</tbody></table></div>
+      }
+
       @if (a.holds.length) {
         <h2>Holds</h2>
         <div class="table-wrap" style="margin-bottom:16px"><table>
@@ -313,6 +352,8 @@ export class AccountPage implements OnInit {
   readonly acct = signal<Account | null>(null);
   readonly st = signal<Statement | null>(null);
   readonly others = signal<AccountRow[]>([]);
+  readonly orders = signal<StandingOrder[]>([]);
+  readonly fxQuote = signal<FxQuote | null>(null);
   readonly panel = signal<Panel>(null);
   readonly error = signal<string | null>(null);
   readonly notice = signal<string | null>(null);
@@ -329,6 +370,14 @@ export class AccountPage implements OnInit {
   until = '';
   restrictionIn = 'NO_DEBITS';
   closeTo = '';
+  fxTo = '';
+  fxAmt = '';
+  soTo = '';
+  soAmt = '';
+  soFreq = 'MONTHLY';
+  soStart = '';
+  soEnd = '';
+  soNarr = '';
   odLimit = '';
   odRate = '18';
   odExpiry = '';
@@ -344,6 +393,7 @@ export class AccountPage implements OnInit {
     this.api.account(this.id()).subscribe({
       next: (a) => {
         this.acct.set(a);
+        this.api.standingOrders(a.id).subscribe((o) => this.orders.set(o));
         this.api.accounts({ customer: a.customer_id }).subscribe((o) => this.others.set(o.filter((x) => x.id !== a.id && x.status === 'ACTIVE' && x.line !== 'FIXED_DEPOSIT')));
       },
       error: (e) => this.error.set(message(problem(e).code)),
@@ -402,6 +452,32 @@ export class AccountPage implements OnInit {
 
   act(action: 'reactivate' | 'close', body: Record<string, unknown>): void {
     this.run(this.api.accountAction(this.id(), action, body), () => 'Sent for approval.');
+  }
+
+  quote(): void {
+    this.api.fxQuote(this.id(), this.fxTo, this.fxAmt.replace(/[,\s]/g, '')).subscribe({
+      next: (q) => this.fxQuote.set(q), error: (e) => this.error.set(message(problem(e).code)),
+    });
+  }
+
+  exchange(): void {
+    this.run(this.api.exchange({ from_account_id: this.id(), to_account_id: this.fxTo, amount: this.fxAmt.replace(/[,\s]/g, '') }), (r) => {
+      this.fxAmt = '';
+      this.fxQuote.set(null);
+      return r.approval_id ? 'Above the transfer limit: waiting for a branch manager.' : `Exchanged (${r.ref}): ${r.credited} credited at ${r.rate}.`;
+    });
+  }
+
+  newOrder(): void {
+    this.run(this.api.newStandingOrder({ from_account_id: this.id(), to_account_number: this.soTo.replace(/\D/g, ''),
+      amount: this.soAmt.replace(/[,\s]/g, ''), frequency: this.soFreq, start_date: this.soStart || null, end_date: this.soEnd || null,
+      narrative: this.soNarr.trim() || null }), () => 'Standing order sent to a branch manager for approval.');
+  }
+
+  cancelOrder(id: string): void {
+    if (confirm('Cancel this standing order?')) {
+      this.run(this.api.cancelStandingOrder(id), () => 'Standing order cancelled.');
+    }
   }
 
   overdraft(): void {
