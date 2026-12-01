@@ -22,6 +22,7 @@ import { ResetPasswordPage } from './pages/reset-password';
 import { SignInPage } from './pages/sign-in';
 import { StaffPage } from './pages/staff';
 import { RolesPage } from './pages/roles';
+import { RoutesPage } from './pages/routes';
 import { TrialBalancePage } from './pages/trial-balance';
 
 
@@ -55,6 +56,7 @@ export const routes: Routes = [
   { path: 'close-of-business', component: CalendarPage, canActivate: [signedIn, allowed('calendar.view')] },
   { path: 'staff', component: StaffPage, canActivate: [signedIn, allowed('staff.manage')] },
   { path: 'roles', component: RolesPage, canActivate: [signedIn, allowed('role.manage', 'audit.view')] },
+  { path: 'approval-routes', component: RoutesPage, canActivate: [signedIn, allowed('approval.routes.manage', 'audit.view')] },
   { path: 'branches', component: BranchesPage, canActivate: [signedIn, allowed('branch.manage')] },
   { path: 'audit', component: AuditPage, canActivate: [signedIn, allowed('audit.view')] },
   { path: '**', redirectTo: '' },

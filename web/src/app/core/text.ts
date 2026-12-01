@@ -196,6 +196,11 @@ const MESSAGES: Record<string, string> = {
   collateral_released: 'Already released.',
   loan_not_open: 'The loan is closed.',
   entry_removed: 'That name is already off the watch list.',
+  not_allowed_to_submit: 'Your role may not submit this request: an approval route reserves it for other roles.',
+  not_your_level: 'This request is waiting for another role at its current level.',
+  already_approved_a_level: 'You already approved one level of this request; another person must approve the next.',
+  steps_one_to_five: 'Give between one and five approval levels.',
+  steps_repeat_role: 'Each level needs a different role.',
   unknown: 'Something went wrong. Try again.',
 };
 

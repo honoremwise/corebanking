@@ -53,13 +53,14 @@ import { ROLE_NAMES } from './core/text';
             <p class="group">Operations</p>
             <a routerLink="/close-of-business" routerLinkActive="on">Close of business</a>
           }
-          @if (session.can('audit.view', 'staff.manage', 'role.manage')) {
+          @if (session.can('audit.view', 'staff.manage', 'role.manage', 'approval.routes.manage')) {
             <p class="group">Administration</p>
             @if (session.can('staff.manage')) {
               <a routerLink="/staff" routerLinkActive="on">Staff</a>
               <a routerLink="/branches" routerLinkActive="on">Branches</a>
             }
             <a routerLink="/roles" routerLinkActive="on">Roles and permissions</a>
+            <a routerLink="/approval-routes" routerLinkActive="on">Approval routes</a>
             @if (session.can('audit.view')) { <a routerLink="/audit" routerLinkActive="on">Audit log</a> }
           }
           <div class="me">

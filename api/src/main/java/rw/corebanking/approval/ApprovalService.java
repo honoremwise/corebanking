@@ -30,9 +30,12 @@ public class ApprovalService {
     private final ObjectMapper json;
     private final AuditService audit;
     private final Map<String, ApprovalHandler> handlers;
+    private final ApprovalRoutes routes;
 
-    public ApprovalService(NamedParameterJdbcTemplate jdbc, ObjectMapper json, AuditService audit, List<ApprovalHandler> handlers) {
+    public ApprovalService(NamedParameterJdbcTemplate jdbc, ObjectMapper json, AuditService audit, List<ApprovalHandler> handlers,
+                           ApprovalRoutes routes) {
         this.jdbc = jdbc;
+        this.routes = routes;
         this.json = json;
         this.audit = audit;
         this.handlers = handlers.stream().collect(Collectors.toMap(ApprovalHandler::kind, Function.identity()));
@@ -40,7 +43,8 @@ public class ApprovalService {
 
     public record Approval(UUID id, String kind, String summary, JsonNode payload, String status, UUID makerId,
                            String makerName, OffsetDateTime createdAt, String checkerName, OffsetDateTime decidedAt,
-                           String reason, String resultRef, boolean canDecide, boolean mine) {}
+                           String reason, String resultRef, boolean canDecide, boolean mine, List<String> steps, int level,
+                           List<Map<String, Object>> decisions) {}
 
     @Transactional
     public UUID create(String kind, String summary, Object payload, StaffPrincipal maker) {
@@ -48,28 +52,64 @@ public class ApprovalService {
             throw new IllegalArgumentException("No handler for " + kind);
         }
         UUID id = UUID.randomUUID();
+        String text = write(payload);
+        ApprovalRoutes.Chosen route = routes.choose(kind, read(text), maker);
         jdbc.update("""
-                INSERT INTO approvals (id, kind, summary, payload, maker_id, maker_name)
-                VALUES (:id, :kind, :summary, CAST(:payload AS jsonb), :maker, :makerName)
+                INSERT INTO approvals (id, kind, summary, payload, maker_id, maker_name, route_id, steps, amount, branch_id)
+                VALUES (:id, :kind, :summary, CAST(:payload AS jsonb), :maker, :makerName, :route, string_to_array(CAST(:steps AS text), ','),
+                        :amount, :branch)
                 """, new MapSqlParameterSource().addValue("id", id).addValue("kind", kind).addValue("summary", summary)
-                .addValue("payload", write(payload)).addValue("maker", maker.id()).addValue("makerName", maker.fullName()));
-        audit.record("approval.requested", "approval", id, Map.of("kind", kind, "summary", summary));
+                .addValue("payload", text).addValue("maker", maker.id()).addValue("makerName", maker.fullName())
+                .addValue("route", route == null ? null : route.routeId()).addValue("steps", route == null ? null : String.join(",", route.steps()))
+                .addValue("amount", route == null ? routes.amount(read(text)) : route.amount()).addValue("branch", maker.branchId()));
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("kind", kind);
+        details.put("summary", summary);
+        if (route != null) {
+            details.put("route", String.join(" → ", route.steps()));
+        }
+        audit.record("approval.requested", "approval", id, details);
         return id;
     }
 
     public List<Approval> list(String status, StaffPrincipal me) {
+        return query("(CAST(:status AS text) IS NULL OR a.status = :status) ORDER BY a.created_at DESC LIMIT 200",
+                new MapSqlParameterSource().addValue("status", status), me);
+    }
+
+    private List<Approval> query(String where, MapSqlParameterSource params, StaffPrincipal me) {
         return jdbc.query("""
-                SELECT * FROM approvals WHERE (CAST(:status AS text) IS NULL OR status = :status)
-                ORDER BY created_at DESC LIMIT 200
-                """, new MapSqlParameterSource().addValue("status", status), (rs, i) -> {
+                SELECT a.*, array_to_string(a.steps, ',') AS step_list,
+                       (SELECT json_agg(json_build_object('level', d.level, 'role', d.role, 'checker_id', d.checker_id, 'checker_name', d.checker_name,
+                                                          'decided_at', d.decided_at) ORDER BY d.level)
+                        FROM approval_decisions d WHERE d.approval_id = a.id)::text AS decisions
+                FROM approvals a WHERE
+                """ + where, params, (rs, i) -> {
             String kind = rs.getString("kind");
             UUID maker = rs.getObject("maker_id", UUID.class);
             boolean pending = "PENDING".equals(rs.getString("status"));
+            String stepList = rs.getString("step_list");
+            List<String> steps = stepList == null || stepList.isEmpty() ? List.of() : List.of(stepList.split(","));
+            List<Map<String, Object>> decisions = decisions(rs.getString("decisions"));
+            int level = rs.getInt("level");
             return new Approval(rs.getObject("id", UUID.class), kind, rs.getString("summary"), read(rs.getString("payload")),
                     rs.getString("status"), maker, rs.getString("maker_name"), rs.getObject("created_at", OffsetDateTime.class),
                     rs.getString("checker_name"), rs.getObject("decided_at", OffsetDateTime.class), rs.getString("reason"),
-                    rs.getString("result_ref"), pending && canDecide(kind, maker, me), maker.equals(me.id()));
+                    rs.getString("result_ref"), pending && canDecide(kind, maker, steps, level, decisions, me), maker.equals(me.id()),
+                    steps, level, decisions);
         });
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> decisions(String text) {
+        if (text == null) {
+            return List.of();
+        }
+        try {
+            return json.readValue(text, List.class);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @Transactional
@@ -79,7 +119,26 @@ public class ApprovalService {
         if (row.makerId().equals(checker.id())) {
             throw ApiException.conflict("own_request");
         }
-        if (!checker.can(handler.permission())) {
+        if (!row.steps().isEmpty()) {
+            String role = row.steps().get(row.level());
+            if (!checker.roles().contains(role)) {
+                throw new ApiException(HttpStatus.FORBIDDEN, "not_your_level");
+            }
+            Integer before = jdbc.queryForObject("SELECT count(*) FROM approval_decisions WHERE approval_id = :id AND checker_id = :c",
+                    Map.of("id", id, "c", checker.id()), Integer.class);
+            if (before != null && before > 0) {
+                throw ApiException.conflict("already_approved_a_level");
+            }
+            if (row.level() < row.steps().size() - 1) {
+                jdbc.update("""
+                        INSERT INTO approval_decisions (approval_id, level, checker_id, checker_name, role) VALUES (:id, :l, :c, :n, :r)
+                        """, new MapSqlParameterSource().addValue("id", id).addValue("l", row.level()).addValue("c", checker.id())
+                        .addValue("n", checker.fullName()).addValue("r", role));
+                jdbc.update("UPDATE approvals SET level = level + 1 WHERE id = :id", Map.of("id", id));
+                audit.record("approval.level_approved", "approval", id, Map.of("kind", row.kind(), "level", row.level() + 1, "role", role));
+                return get(id, checker);
+            }
+        } else if (!checker.can(handler.permission())) {
             throw new ApiException(HttpStatus.FORBIDDEN, "forbidden");
         }
         String result = handler.apply(read(row.payload()), row.makerId(), checker);
@@ -100,7 +159,8 @@ public class ApprovalService {
     public Approval reject(UUID id, String reason, StaffPrincipal by) {
         Row row = lock(id);
         boolean withdraw = row.makerId().equals(by.id());
-        if (!withdraw && !by.can(handlers.get(row.kind()).permission())) {
+        boolean allowed = row.steps().isEmpty() ? by.can(handlers.get(row.kind()).permission()) : by.roles().contains(row.steps().get(row.level()));
+        if (!withdraw && !allowed) {
             throw new ApiException(HttpStatus.FORBIDDEN, "forbidden");
         }
         if (!withdraw && (reason == null || reason.isBlank())) {
@@ -118,29 +178,34 @@ public class ApprovalService {
     }
 
     public Approval get(UUID id, StaffPrincipal me) {
-        return list(null, me).stream().filter(a -> a.id().equals(id)).findFirst()
-                .orElseGet(() -> jdbc.query("SELECT * FROM approvals WHERE id = :id", Map.of("id", id), (rs, i) -> new Approval(
-                        rs.getObject("id", UUID.class), rs.getString("kind"), rs.getString("summary"), read(rs.getString("payload")),
-                        rs.getString("status"), rs.getObject("maker_id", UUID.class), rs.getString("maker_name"),
-                        rs.getObject("created_at", OffsetDateTime.class), rs.getString("checker_name"),
-                        rs.getObject("decided_at", OffsetDateTime.class), rs.getString("reason"), rs.getString("result_ref"),
-                        false, false)).stream().findFirst().orElseThrow(ApiException::notFound));
+        return query("a.id = :id", new MapSqlParameterSource("id", id), me).stream().findFirst().orElseThrow(ApiException::notFound);
     }
 
-    private boolean canDecide(String kind, UUID maker, StaffPrincipal me) {
+    private boolean canDecide(String kind, UUID maker, List<String> steps, int level, List<Map<String, Object>> decisions, StaffPrincipal me) {
         ApprovalHandler handler = handlers.get(kind);
-        return handler != null && !maker.equals(me.id()) && me.can(handler.permission());
+        if (handler == null || maker.equals(me.id())) {
+            return false;
+        }
+        if (steps.isEmpty()) {
+            return me.can(handler.permission());
+        }
+        return level < steps.size() && me.roles().contains(steps.get(level))
+                && decisions.stream().noneMatch(d -> me.id().toString().equals(String.valueOf(d.get("checker_id"))));
     }
 
-    private record Row(String kind, UUID makerId, String payload) {}
+    private record Row(String kind, UUID makerId, String payload, List<String> steps, int level) {}
 
     private Row lock(UUID id) {
-        List<Row> rows = jdbc.query("SELECT kind, maker_id, payload::text AS payload, status FROM approvals WHERE id = :id FOR UPDATE",
-                Map.of("id", id), (rs, i) -> {
+        List<Row> rows = jdbc.query("""
+                SELECT kind, maker_id, payload::text AS payload, status, array_to_string(steps, ',') AS step_list, level
+                FROM approvals WHERE id = :id FOR UPDATE
+                """, Map.of("id", id), (rs, i) -> {
                     if (!"PENDING".equals(rs.getString("status"))) {
                         throw ApiException.conflict("already_decided");
                     }
-                    return new Row(rs.getString("kind"), rs.getObject("maker_id", UUID.class), rs.getString("payload"));
+                    String s = rs.getString("step_list");
+                    return new Row(rs.getString("kind"), rs.getObject("maker_id", UUID.class), rs.getString("payload"),
+                            s == null || s.isEmpty() ? List.of() : List.of(s.split(",")), rs.getInt("level"));
                 });
         if (rows.isEmpty()) {
             throw ApiException.notFound();
