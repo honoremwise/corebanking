@@ -496,7 +496,7 @@ public class AccountService {
             throw ApiException.invalid("reason_required", "reason");
         }
         return approvals.create(REVERSAL_KIND, cut("Reverse " + ref + ": " + e.narrative() + " (" + reason.trim() + ")"),
-                Map.of("ref", ref, "reason", reason.trim()), by);
+                Map.of("ref", ref, "reason", reason.trim(), "amount", approvals.entryAmount(ref)), by);
     }
 
     @Transactional

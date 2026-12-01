@@ -127,6 +127,7 @@ public class JournalController {
         payload.put("value_date", data.valueDate() == null ? null : data.valueDate().toString());
         payload.put("branch_id", me.branchId() == null ? null : me.branchId().toString());
         payload.put("lines", stored);
+        payload.put("amount", total.toPlainString());
         String summary = "Manual journal: " + data.narrative().trim() + " (" + Money.text(total) + ")";
         UUID id = approvals.create("MANUAL_JOURNAL", summary.length() > 300 ? summary.substring(0, 300) : summary, payload, me);
         return Map.of("approval_id", id);
@@ -139,7 +140,7 @@ public class JournalController {
     public Map<String, Object> reverse(@PathVariable String ref, @Valid @RequestBody ReverseIn data) {
         LedgerService.Entry original = ledger.checkReversible(ref);
         UUID id = approvals.create("REVERSAL", "Reverse " + original.ref() + ": " + data.reason().trim(),
-                Map.of("ref", original.ref(), "reason", data.reason().trim()), CurrentStaff.get());
+                Map.of("ref", original.ref(), "reason", data.reason().trim(), "amount", approvals.entryAmount(original.ref())), CurrentStaff.get());
         return Map.of("approval_id", id);
     }
 
