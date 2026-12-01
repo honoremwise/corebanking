@@ -41,6 +41,11 @@ export interface Approval {
   id: string; kind: string; summary: string; payload: Record<string, unknown>; status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
   maker_id: string; maker_name: string; created_at: string; checker_name: string | null; decided_at: string | null;
   reason: string | null; result_ref: string | null; can_decide: boolean; mine: boolean;
+  steps: string[]; level: number; decisions: { level: number; role: string; checker_name: string; decided_at: string }[];
+}
+export interface ApprovalRoute {
+  id: string; kind: string; name: string; priority: number; min_amount: string | null; max_amount: string | null; branch_id: string | null;
+  branch_code: string | null; branch_name: string | null; submit_roles: string[]; steps: string[]; active: boolean; created_by: string;
 }
 export interface TrialLine { code: string; name: string; type: string; currency: string; debit: string; credit: string; balance: string }
 export interface TrialBalance { as_of: string; lines: TrialLine[]; totals: { currency: string; debit: string; credit: string; balanced: boolean }[] }
@@ -247,6 +252,11 @@ export class Api {
 
   // Roles and permissions
   roles(): Observable<RoleDef[]> { return this.http.get<RoleDef[]>('/api/roles'); }
+  approvalRoutes(): Observable<ApprovalRoute[]> { return this.http.get<ApprovalRoute[]>('/api/approval-routes'); }
+  approvalRouteKinds(): Observable<string[]> { return this.http.get<string[]>('/api/approval-routes/kinds'); }
+  saveApprovalRoute(r: Record<string, unknown>): Observable<{ approval_id: string }> {
+    return this.http.post<{ approval_id: string }>('/api/approval-routes', r);
+  }
   permissions(): Observable<PermissionDef[]> { return this.http.get<PermissionDef[]>('/api/permissions'); }
   newRole(r: RoleIn): Observable<{ approval_id: string }> { return this.http.post<{ approval_id: string }>('/api/roles', r); }
   changeRole(code: string, r: RoleIn): Observable<{ approval_id: string }> { return this.http.put<{ approval_id: string }>(`/api/roles/${code}`, r); }

@@ -25,6 +25,15 @@ interface StoredLine { gl_code: string; debit: string | null; credit: string | n
           <div>
             <h2 style="margin:0">{{ a.summary }}</h2>
             <p class="muted small">{{ kindName(a.kind) }} · asked by {{ a.maker_name }} · {{ a.created_at.slice(0, 16).replace('T', ' ') }}</p>
+            @if (a.steps.length) {
+              <p class="small" style="margin:4px 0 0">@for (s of a.steps; track $index; let i = $index) {
+                @if (i) { → }
+                @if (a.decisions[i]) { <span class="tag good">{{ s }}: {{ a.decisions[i].checker_name }}</span> }
+                @else if (i === a.steps.length - 1 && a.status === 'APPROVED') { <span class="tag good">{{ s }}: {{ a.checker_name }}</span> }
+                @else if (i === a.level && a.status === 'PENDING') { <span class="tag warn">{{ s }}: waiting</span> }
+                @else { <span class="tag">{{ s }}</span> }
+              }</p>
+            }
           </div>
           <span class="tag" [class.good]="a.status === 'APPROVED'" [class.bad]="a.status === 'REJECTED'" [class.warn]="a.status === 'PENDING'">{{ statusName(a.status) }}</span>
         </div>

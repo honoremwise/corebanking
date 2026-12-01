@@ -123,6 +123,7 @@ public final class Permission {
             d("staff.manage", "Administration", "Manage staff", Kind.ADMIN, ADMIN),
             d("branch.manage", "Administration", "Manage branches", Kind.ADMIN, ADMIN),
             d("role.manage", "Administration", "Ask to create and change roles", Kind.ADMIN, ADMIN),
+            d("approval.routes.manage", "Administration", "Ask to set approval routes (who submits, who approves at each level)", Kind.ADMIN, ADMIN),
             d("audit.view", "Administration", "Read the audit log", Kind.VIEW, ADMIN, AUDITOR));
 
     public static final String APPROVE = "approve.";

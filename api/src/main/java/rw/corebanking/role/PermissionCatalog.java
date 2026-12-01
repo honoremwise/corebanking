@@ -29,7 +29,7 @@ import rw.corebanking.security.Role;
 public class PermissionCatalog {
 
     /** Approval kinds that change who may do what: approving them is an administrator's duty. */
-    static final Set<String> ADMIN_APPROVALS = Set.of(RoleService.KIND);
+    static final Set<String> ADMIN_APPROVALS = Set.of(RoleService.KIND, rw.corebanking.approval.ApprovalRoutes.KIND);
 
     private final NamedParameterJdbcTemplate jdbc;
     private final Map<String, Def> all = new LinkedHashMap<>();
