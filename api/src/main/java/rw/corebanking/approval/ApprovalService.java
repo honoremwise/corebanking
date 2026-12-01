@@ -72,6 +72,11 @@ public class ApprovalService {
         return id;
     }
 
+    /** The RWF size of a posted entry, for requests about one (reversals), so routes by amount apply to them. */
+    public String entryAmount(String ref) {
+        return routes.entryAmount(ref).toPlainString();
+    }
+
     public List<Approval> list(String status, StaffPrincipal me) {
         return query("(CAST(:status AS text) IS NULL OR a.status = :status) ORDER BY a.created_at DESC LIMIT 200",
                 new MapSqlParameterSource().addValue("status", status), me);

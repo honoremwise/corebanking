@@ -851,7 +851,7 @@ public class LoanService {
         }
         return approvals.create(WRITE_OFF_KIND, cut("Write off loan " + l.get("number") + ", " + Money.text((BigDecimal) l.get("outstanding"))
                 + " RWF outstanding, " + l.get("days_past_due") + " days past due: " + reason.trim()),
-                Map.of("loan_id", id.toString(), "reason", reason.trim()), maker);
+                Map.of("loan_id", id.toString(), "reason", reason.trim(), "outstanding", ((BigDecimal) l.get("outstanding")).toPlainString()), maker);
     }
 
     @Transactional

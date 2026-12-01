@@ -235,6 +235,28 @@ public class ApprovalRoutes {
         return null;
     }
 
+    /** The size of a posted journal entry in RWF: its largest currency's debits, converted at the mid rate. */
+    public BigDecimal entryAmount(String ref) {
+        BigDecimal max = BigDecimal.ZERO;
+        for (Map<String, Object> r : jdbc.queryForList("""
+                SELECT trim(l.currency) AS currency, sum(l.debit) AS debit FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
+                WHERE e.ref = :ref GROUP BY l.currency
+                """, Map.of("ref", ref))) {
+            BigDecimal d = (BigDecimal) r.get("debit");
+            String c = (String) r.get("currency");
+            Rates rt = rates.getIfAvailable();
+            if (rt != null && rt.foreign(c)) {
+                try {
+                    d = rt.toBase(c, d, rt.today());
+                } catch (RuntimeException e) {
+                    // no rate: as it stands
+                }
+            }
+            max = max.max(d);
+        }
+        return max;
+    }
+
     /** The route for a request being made now, or null for the usual single approval. Refuses a submitter the route does not allow. */
     Chosen choose(String kind, JsonNode payload, StaffPrincipal maker) {
         if (FIXED.contains(kind)) {
